@@ -2,7 +2,8 @@ import type { RenderOptions } from '@documenso/email/render';
 import { renderWithI18N } from '@documenso/email/render';
 
 import { getI18nInstance } from '../client-only/providers/i18n-server';
-import { APP_I18N_OPTIONS, isValidLanguageCode, type SupportedLanguageCodes } from '../constants/i18n';
+import { isValidLanguageCode } from '../constants/i18n';
+import { getDefaultLanguage, type SupportedLanguageCodes } from '../constants/locales';
 
 export const renderEmailWithI18N = async (
   component: React.ReactElement,
@@ -14,7 +15,7 @@ export const renderEmailWithI18N = async (
   try {
     const { lang: providedLang, ...otherOptions } = options ?? {};
 
-    const lang = isValidLanguageCode(providedLang) ? providedLang : APP_I18N_OPTIONS.sourceLang;
+    const lang = isValidLanguageCode(providedLang) ? providedLang : getDefaultLanguage();
 
     const i18n = await getI18nInstance(lang);
 
