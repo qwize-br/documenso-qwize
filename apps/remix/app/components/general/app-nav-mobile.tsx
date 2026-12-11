@@ -125,9 +125,17 @@ export const AppNavMobile = ({ isMenuOpen, onMenuOpenChange }: AppNavMobileProps
           </div>
 
           <p className="text-muted-foreground text-sm">
-            © {new Date().getFullYear()} QWize
+            © {new Date().getFullYear()} QWize.
             <br />
-            <Trans>All rights reserved.</Trans>
+            <Trans>Based on Documenso © Documenso, Inc., licensed under</Trans>{' '}
+            <a
+              href="https://github.com/qwize-br/documenso-qwize/blob/qwize/main/LICENSE"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline"
+            >
+              AGPL-3.0
+            </a>
           </p>
 
           <PublicLegalLinks className="justify-start" />
