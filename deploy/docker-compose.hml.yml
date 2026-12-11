@@ -53,6 +53,9 @@ services:
   # Suba com: docker compose --profile mailpit up. Para usa-lo, defina NEXT_PRIVATE_SMTP_TRANSPORT=smtp-auth,
   # NEXT_PRIVATE_SMTP_HOST=mailpit, NEXT_PRIVATE_SMTP_PORT=1025, NEXT_PRIVATE_SMTP_UNSAFE_IGNORE_TLS=true.
   # No Dokploy (homologacao e producao) o e-mail sai pelo Resend e este servico fica desligado.
+  # Migracao: o profile NAO remove um container mailpit ja existente. Troque o env para o Resend,
+  # faca o redeploy e remova o orfao: docker rm -f <appName>-mailpit-1
+  # (ou docker compose -p <appName> --profile mailpit rm -sf mailpit).
   mailpit:
     profiles: ['mailpit']
     image: axllent/mailpit:v1.35.0
