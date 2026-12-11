@@ -16,9 +16,9 @@ Só marca, rodapé e entrega. Nenhuma regra de negócio.
 - `packages/lib/constants/theme.ts` (cores usadas pelos e-mails e pelo seletor de cor; manter em sincronia com o `theme.css`)
 - `packages/tailwind-config/index.cjs` (escala `documenso`, usada em `text-documenso-*`/`bg-documenso-*`)
 
-**Logo e imagens** (origem: `qwize-br/site-qwize`, `public/logo-qwize/`; ainda não há SVG oficial):
-- `apps/remix/app/components/general/branding-logo.tsx`, `branding-logo-icon.tsx` e `branding-logo-data.ts` (mesma API; variantes clara e escura)
-- `apps/remix/public/static/logo.png` (logo dos e-mails e do certificado de assinatura), `og-share-frame2.png`
+**Logo e imagens** (origem: SVGs oficiais de `qwize-br/prototipo-prefeituras`, `apresentacao-qwize/assets/logo/`: `qwize-logotipo-*.svg` e `qwize-simbolo-*.svg`; as versões papel e preto só diferem na cor, então o código usa um desenho com `currentColor`; PNGs, ícones e Open Graph são rasterizados desses SVGs):
+- `apps/remix/app/components/general/branding-logo.tsx`, `branding-logo-icon.tsx` (SVG inline com `fill="currentColor"`: herda a cor do texto, então acompanha o tema e o selo Powered by sobre a cor primária)
+- `apps/remix/public/static/logo.png` (logo do certificado de assinatura), `packages/email/static/logo.png` (logo dos e-mails; versão escura para fundo branco), `og-share-frame2.png`
 - `apps/remix/public/`: `favicon.ico`, `favicon-16x16.png`, `favicon-32x32.png`, `apple-touch-icon.png`, `android-chrome-*.png`, `opengraph-image.jpg`, `site.webmanifest`, `.well-known/security.txt` (e a cópia na raiz; contato e Canonical apontam para o fork e para `assinaturas.qwize.io`, `Expires` em 2027-12-11, renovar antes)
 - `packages/assets/`: cópias dos mesmos ícones e `logo.png`, `logo_icon.png`
 
@@ -36,6 +36,7 @@ Padrões em código: `packages/lib/constants/email.ts`, `send-forgot-password.ts
 - `.github/workflows/qwize-check.yml` (PR para `qwize/main`: Biome, vitest de `packages/lib` e typecheck do remix; só `contents: read`, sem segredos)
 - Workflows do upstream removidos (`ci`, `codeql`, `deploy`, `publish`, `e2e`, `translations-*`, `stale` etc.) e `dependabot.yml`/`labeler.yml`: eles dependem de segredos e runners do upstream. O `deploy.yml` do upstream, por exemplo, tenta empurrar a branch `release` a cada tag.
 - `deploy/docker-compose.hml.yml` e `deploy/env.example` (homologação no Dokploy; só nomes de variáveis, sem valores)
+- **E-mail pelo Resend da QWize** (domínio `qwize.io` verificado): `NEXT_PRIVATE_SMTP_TRANSPORT=resend`, `NEXT_PRIVATE_RESEND_API_KEY` (segredo, só na aba Environment), `NEXT_PRIVATE_SMTP_FROM_ADDRESS=assinaturas@qwize.io`, `NEXT_PRIVATE_SMTP_FROM_NAME=QWize Assinaturas`. O Mailpit fica no profile opcional `mailpit` do compose, só para teste local (`docker compose --profile mailpit up`, com transporte `smtp-auth`, host `mailpit`, porta 1025).
 - `README-QWIZE.md` (este arquivo)
 
 ## Imagem

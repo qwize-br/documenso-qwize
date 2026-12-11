@@ -1,4 +1,5 @@
 # QWize Assinaturas - homologacao (Dokploy, Docker Compose raw, Isolated Deployments ligado).
+# E-mail pelo Resend (NEXT_PRIVATE_SMTP_TRANSPORT=resend); Mailpit so no profile opcional "mailpit".
 # Variaveis: ver deploy/env.example. O Dokploy grava a aba Environment em .env ao lado deste arquivo.
 # Sem "ports": o Traefik do Dokploy roteia pelo dominio (servico documenso, porta 3000).
 name: documenso-qwize-hml
@@ -32,8 +33,6 @@ services:
     depends_on:
       database:
         condition: service_healthy
-      mailpit:
-        condition: service_started
     env_file:
       - .env
     expose:
@@ -50,9 +49,12 @@ services:
           cpus: '2'
           memory: 2G
 
-  # Captura os e-mails da homologacao (nada sai para a internet). Interface na porta 8025.
-  # Se publicar a interface por dominio no Dokploy, proteja com Basic Auth.
+  # So para teste local (profile "mailpit"): captura os e-mails, nada sai para a internet.
+  # Suba com: docker compose --profile mailpit up. Para usa-lo, defina NEXT_PRIVATE_SMTP_TRANSPORT=smtp-auth,
+  # NEXT_PRIVATE_SMTP_HOST=mailpit, NEXT_PRIVATE_SMTP_PORT=1025, NEXT_PRIVATE_SMTP_UNSAFE_IGNORE_TLS=true.
+  # No Dokploy (homologacao e producao) o e-mail sai pelo Resend e este servico fica desligado.
   mailpit:
+    profiles: ['mailpit']
     image: axllent/mailpit:v1.35.0
     restart: unless-stopped
     expose:
