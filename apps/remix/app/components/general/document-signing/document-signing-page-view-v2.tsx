@@ -285,7 +285,7 @@ export const DocumentSigningPageViewV2 = () => {
                   <span>
                     <Trans>Powered by</Trans>
                   </span>
-                  <BrandingLogo className="ml-2 inline-block h-[14px]" />
+                  <BrandingLogo variant="onPrimary" className="ml-2 inline-block h-[14px]" />
                 </a>
               )}
             </div>
