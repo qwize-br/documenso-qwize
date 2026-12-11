@@ -19,14 +19,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
 
       - name: Copy env
         run: cp .env.example .env
 
       - uses: ./.github/actions/node-install
 
-      - name: Biome
-        run: npx biome check .
+      # O upstream tem erros de lint antigos; checa só o que a PR mudou.
+      - name: Biome (arquivos alterados)
+        run: npx biome check --changed --since=origin/qwize/main --no-errors-on-unmatched
 
       - name: Compile translations
         run: npm run translate:compile
