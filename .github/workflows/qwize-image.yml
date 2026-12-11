@@ -27,6 +27,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Tag must be on qwize/main
+        if: startsWith(github.ref, 'refs/tags/qwize-v')
+        run: |
+          git fetch origin qwize/main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/qwize/main || {
+            echo "::error::A tag $GITHUB_REF_NAME não está na qwize/main. Faça o merge da PR e crie a tag sobre origin/qwize/main."
+            exit 1
+          }
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
