@@ -1,14 +1,9 @@
-# Report security vulnerabilities privately via GitHub Security Advisories (preferred).
-Contact: https://github.com/documenso/documenso/security/advisories/new
+# Relate vulnerabilidades de forma privada pelos GitHub Security Advisories (preferido).
+Contact: https://github.com/qwize-br/documenso-qwize/security/advisories/new
 
-# Alternatively, report critical issues privately by email.
-Contact: mailto:security@documenso.com
+# Alternativamente, por e-mail.
+Contact: mailto:security@qwize.io
 
-# Security policy
-Policy: https://github.com/documenso/documenso/security/policy
-
-# General (non-security) issues
-Contact: https://github.com/documenso/documenso/issues/new?assignees=&labels=bug&projects=&template=bug-report.yml
-
-Preferred-Languages: en
-Canonical: https://documenso.com/.well-known/security.txt
+Expires: 2027-12-11T00:00:00.000Z
+Preferred-Languages: pt, en
+Canonical: https://assinaturas.qwize.io/.well-known/security.txt
