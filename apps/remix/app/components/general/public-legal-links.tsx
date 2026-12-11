@@ -9,6 +9,9 @@ import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react';
 import { Link } from 'react-router';
 
+// AGPL-3.0 section 13: offer the corresponding source of this modified version to remote users.
+export const QWIZE_SOURCE_CODE_URL = 'https://github.com/qwize-br/documenso-qwize';
+
 export type PublicLegalLinksProps = {
   className?: string;
 };
@@ -77,6 +80,7 @@ const getPublicLegalLinks = () => {
     termsUrl ? { label: msg`Terms of Service`, href: termsUrl } : null,
     privacyUrl ? { label: msg`Privacy Policy`, href: privacyUrl } : null,
     imprintUrl ? { label: msg`Imprint`, href: imprintUrl } : null,
+    { label: msg`Source code`, href: QWIZE_SOURCE_CODE_URL },
   ];
 
   return links.filter((link) => link !== null);
