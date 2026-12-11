@@ -115,7 +115,7 @@ export const DocumentSigningMobileWidget = () => {
                   <span>
                     <Trans>Powered by</Trans>
                   </span>
-                  <BrandingLogo variant="onPrimary" className="ml-2 inline-block h-[14px]" />
+                  <BrandingLogo className="ml-2 inline-block h-[14px]" />
                 </div>
               )}
             </div>

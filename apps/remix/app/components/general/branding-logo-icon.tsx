@@ -1,13 +1,21 @@
 import type { SVGAttributes } from 'react';
 
-import { QWIZE_LOGO_ICON } from './branding-logo-data';
-
 export type LogoProps = SVGAttributes<SVGSVGElement>;
 
+/** Símbolo (W) da QWize. Usa `currentColor`: herda a cor do texto do contexto. */
 export const BrandingLogoIcon = ({ ...props }: LogoProps) => {
   return (
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 84 84" role="img" aria-label="QWize" {...props}>
-      <image href={QWIZE_LOGO_ICON} width="84" height="84" />
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="253.23 356.21 153.51 107.94"
+      role="img"
+      aria-label="QWize"
+      {...props}
+    >
+      <path
+        fill="currentColor"
+        d="M406.73 387.86c0 9.68.04 19.35-.01 29.04-.04 6.36-.95 12.6-3.4 18.5-4.99 12.04-13.67 20.38-25.6 25.38a41 41 0 0 1-13.84 2.94c-3.97.2-7.94.2-11.84-.65-8.77-1.91-16.5-5.84-22.83-12.33-1.96-2-4.51-1.77-6.12-.16a47 47 0 0 1-12.62 8.97 47 47 0 0 1-13.22 4.02 32 32 0 0 1-6.67.56 48 48 0 0 1-21.58-5.97c-6.15-3.45-11.1-8.2-15.22-13.89-.9-1.24-.7-1.98.65-2.75l15.3-8.64c1.08-.61 1.67-.5 2.46.5a23.5 23.5 0 0 0 16.69 9.09c12.48 1.19 24.3-7.54 26.15-20.47.64-4.48.58-8.96.53-13.45 0-1.12.39-1.77 1.33-2.3q9.51-5.3 19.01-10.64c.78-.43.89-.37.89.53 0 4.9.05 9.8-.06 14.71q-.1 4.55.1 9.09c.25 5.1 2.19 9.62 5.42 13.54 3.77 4.57 8.52 7.6 14.35 8.72 6.63 1.26 12.74-.21 18.26-4 6.07-4.18 9.51-10 10.41-17.35.13-1.06.13-2.12.13-3.18q.01-23.12-.02-46.25c0-1.23.37-2 1.47-2.62 6.52-3.7 12.7-7.93 18.88-12.2.24-.16.48-.5.77-.35.34.16.2.59.2.9v30.7Zm0 0"
+      />
     </svg>
   );
 };
