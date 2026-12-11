@@ -16895,3 +16895,7 @@ msgstr "Sua conta do QWize Assinaturas foi desativada"
 #: apps/remix/app/components/general/app-nav-mobile.tsx
 msgid "Based on Documenso © Documenso, Inc., licensed under"
 msgstr "Baseado no Documenso © Documenso, Inc., licenciado sob"
+
+#: apps/remix/app/components/general/public-legal-links.tsx
+msgid "Source code"
+msgstr "Código-fonte"
