@@ -12,15 +12,15 @@ export function meta({ params: { slug } }: Route.MetaArgs) {
   }
 
   return [
-    { title: 'Documenso - Share' },
-    { description: 'I just signed a document in style with Documenso!' },
+    { title: 'QWize Assinaturas - Compartilhar' },
+    { description: 'Acabei de assinar um documento com a QWize Assinaturas!' },
     {
       property: 'og:title',
-      content: 'Documenso - Join the open source signing revolution',
+      content: 'QWize Assinaturas - Assine documentos online',
     },
     {
       property: 'og:description',
-      content: 'I just signed with Documenso!',
+      content: 'Acabei de assinar com a QWize Assinaturas!',
     },
     {
       property: 'og:type',
@@ -29,10 +29,6 @@ export function meta({ params: { slug } }: Route.MetaArgs) {
     {
       property: 'og:image',
       content: `${NEXT_PUBLIC_WEBAPP_URL()}/share/${slug}/opengraph`,
-    },
-    {
-      name: 'twitter:site',
-      content: '@documenso',
     },
     {
       name: 'twitter:card',
@@ -44,7 +40,7 @@ export function meta({ params: { slug } }: Route.MetaArgs) {
     },
     {
       name: 'twitter:description',
-      content: 'I just signed with Documenso!',
+      content: 'Acabei de assinar com a QWize Assinaturas!',
     },
   ];
 }
@@ -69,8 +65,8 @@ export const loader = async ({ request, params: { slug } }: Route.LoaderArgs) =>
     return {};
   }
 
-  // Is hardcoded because this whole meta is hardcoded anyway for Documenso.
-  throw redirect('https://documenso.com');
+  // Is hardcoded because this whole meta is hardcoded anyway for QWize.
+  throw redirect('https://qwize.io');
 };
 
 export default function SharePage() {

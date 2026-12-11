@@ -499,7 +499,7 @@ export const AddTemplateSettingsFormPartial = ({
                                       </SelectItem>
                                     ))}
 
-                                    <SelectItem value={'-1'}>Documenso</SelectItem>
+                                    <SelectItem value={'-1'}>QWize Assinaturas</SelectItem>
                                   </SelectContent>
                                 </Select>
                               </FormControl>
