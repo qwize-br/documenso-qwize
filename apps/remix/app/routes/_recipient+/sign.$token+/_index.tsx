@@ -48,6 +48,7 @@ import { DocumentSigningPageViewV2 } from '~/components/general/document-signing
 import { DocumentSigningProvider } from '~/components/general/document-signing/document-signing-provider';
 import { DocumentSigningSenderDisabledPage } from '~/components/general/document-signing/document-signing-sender-disabled-page';
 import { EnvelopeSigningProvider } from '~/components/general/document-signing/envelope-signing-provider';
+import { PublicLegalLinks } from '~/components/general/public-legal-links';
 import { RecipientBranding } from '~/components/general/recipient-branding';
 import { useCspNonce } from '~/utils/nonce';
 import { superLoaderJson, useSuperLoaderData } from '~/utils/super-json-loader';
@@ -410,13 +411,19 @@ export default function SigningPage() {
   const cspNonce = useCspNonce();
 
   if (data.isSenderDisabled) {
-    return <DocumentSigningSenderDisabledPage />;
+    return (
+      <>
+        <DocumentSigningSenderDisabledPage />
+        <PublicLegalLinks className="py-8" />
+      </>
+    );
   }
 
   return (
     <>
       <RecipientBranding branding={data.branding} cspNonce={cspNonce} />
       {data.version === 2 ? <SigningPageV2 data={data.payload} /> : <SigningPageV1 data={data.payload} />}
+      {data.version !== 2 && <PublicLegalLinks className="py-8" />}
     </>
   );
 }
@@ -479,8 +486,8 @@ const SigningPageV1 = ({ data }: { data: Awaited<ReturnType<typeof handleV1Loade
             <p className="mt-36 text-muted-foreground/60 text-sm">
               <Trans>
                 Want to send slick signing links like this one?{' '}
-                <Link to="https://documenso.com" className="text-documenso-700 hover:text-documenso-600">
-                  Check out Documenso
+                <Link to="https://qwize.io" className="text-documenso-700 hover:text-documenso-600">
+                  Check out QWize Assinaturas
                 </Link>
                 .
               </Trans>
@@ -579,8 +586,8 @@ const SigningPageV2 = ({ data }: { data: Awaited<ReturnType<typeof handleV2Loade
             <p className="mt-36 text-muted-foreground/60 text-sm">
               <Trans>
                 Want to send slick signing links like this one?{' '}
-                <Link to="https://documenso.com" className="text-documenso-700 hover:text-documenso-600">
-                  Check out Documenso
+                <Link to="https://qwize.io" className="text-documenso-700 hover:text-documenso-600">
+                  Check out QWize Assinaturas
                 </Link>
                 .
               </Trans>

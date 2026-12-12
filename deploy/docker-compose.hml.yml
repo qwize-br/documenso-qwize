@@ -1,0 +1,78 @@
+# QWize Assinaturas - homologacao (Dokploy, Docker Compose raw, Isolated Deployments ligado).
+# E-mail pelo Resend (NEXT_PRIVATE_SMTP_TRANSPORT=resend); Mailpit so no profile opcional "mailpit".
+# Variaveis: ver deploy/env.example. O Dokploy grava a aba Environment em .env ao lado deste arquivo.
+# Sem "ports": o Traefik do Dokploy roteia pelo dominio (servico documenso, porta 3000).
+name: documenso-qwize-hml
+
+services:
+  database:
+    image: postgres:15
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?defina POSTGRES_DB}
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - documenso_db:/var/lib/postgresql/data
+    expose:
+      - '5432'
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+
+  documenso:
+    image: ghcr.io/qwize-br/documenso-qwize:${IMAGE_TAG:?defina IMAGE_TAG}
+    restart: unless-stopped
+    depends_on:
+      database:
+        condition: service_healthy
+    env_file:
+      - .env
+    expose:
+      - '3000'
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+
+  # So para teste local (profile "mailpit"): captura os e-mails, nada sai para a internet.
+  # Suba com: docker compose --profile mailpit up. Para usa-lo, defina NEXT_PRIVATE_SMTP_TRANSPORT=smtp-auth,
+  # NEXT_PRIVATE_SMTP_HOST=mailpit, NEXT_PRIVATE_SMTP_PORT=1025, NEXT_PRIVATE_SMTP_UNSAFE_IGNORE_TLS=true.
+  # No Dokploy (homologacao e producao) o e-mail sai pelo Resend e este servico fica desligado.
+  # Migracao: o profile NAO remove um container mailpit ja existente. Troque o env para o Resend,
+  # faca o redeploy e remova o orfao: docker rm -f <appName>-mailpit-1
+  # (ou docker compose -p <appName> --profile mailpit rm -sf mailpit).
+  mailpit:
+    profiles: ['mailpit']
+    image: axllent/mailpit:v1.35.0
+    restart: unless-stopped
+    expose:
+      - '1025'
+      - '8025'
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+volumes:
+  documenso_db:

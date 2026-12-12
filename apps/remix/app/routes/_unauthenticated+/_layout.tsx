@@ -1,6 +1,7 @@
 import backgroundPattern from '@documenso/assets/images/background-pattern.png';
-import { Outlet } from 'react-router';
+import { Link, Outlet } from 'react-router';
 
+import { BrandingLogo } from '~/components/general/branding-logo';
 import { PublicLegalLinks } from '~/components/general/public-legal-links';
 
 export default function Layout() {
@@ -19,7 +20,11 @@ export default function Layout() {
           />
         </div>
 
-        <div className="relative w-full flex items-center justify-center">
+        <Link to="/" aria-label="QWize Assinaturas" className="relative mb-8 text-foreground">
+          <BrandingLogo className="h-9 w-auto" aria-hidden="true" role="presentation" />
+        </Link>
+
+        <div className="relative flex w-full items-center justify-center">
           <Outlet />
         </div>
       </div>

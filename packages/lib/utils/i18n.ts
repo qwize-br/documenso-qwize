@@ -3,7 +3,7 @@ import { i18n } from '@lingui/core';
 import type { MacroMessageDescriptor } from '@lingui/core/macro';
 
 import type { I18nLocaleData, SupportedLanguageCodes } from '../constants/i18n';
-import { APP_I18N_OPTIONS } from '../constants/i18n';
+import { APP_I18N_OPTIONS, getDefaultLanguage } from '../constants/i18n';
 import { env } from './env';
 
 export async function getTranslations(locale: string) {
@@ -20,18 +20,17 @@ export async function dynamicActivate(locale: string) {
   i18n.loadAndActivate({ locale, messages });
 }
 
-const parseLanguageFromLocale = (locale: string): SupportedLanguageCodes | null => {
-  const [language, _country] = locale.split('-');
+export const parseLanguageFromLocale = (locale: string): SupportedLanguageCodes | null => {
+  const tag = locale.split(';')[0].trim().toLowerCase();
 
-  const foundSupportedLanguage = APP_I18N_OPTIONS.supportedLangs.find(
-    (lang): lang is SupportedLanguageCodes => lang === language,
+  // Match the full tag first (pt-BR), then the base language (pt -> pt-BR, de-AT -> de).
+  const [language] = tag.split('-');
+
+  return (
+    APP_I18N_OPTIONS.supportedLangs.find((lang) => lang.toLowerCase() === tag) ??
+    APP_I18N_OPTIONS.supportedLangs.find((lang) => lang.toLowerCase().split('-')[0] === language) ??
+    null
   );
-
-  if (!foundSupportedLanguage) {
-    return null;
-  }
-
-  return foundSupportedLanguage;
 };
 
 type ExtractLocaleDataOptions = {
@@ -41,7 +40,7 @@ type ExtractLocaleDataOptions = {
 /**
  * Extract the supported language from the header.
  *
- * Will return the default fallback language if not found.
+ * Will return the instance default language (pt-BR unless NEXT_PUBLIC_DEFAULT_LOCALE is set) if not found.
  */
 export const extractLocaleData = ({ headers }: ExtractLocaleDataOptions): I18nLocaleData => {
   const headerLocales = (headers.get('accept-language') ?? '').split(',');
@@ -61,7 +60,7 @@ export const extractLocaleData = ({ headers }: ExtractLocaleDataOptions): I18nLo
   });
 
   return {
-    lang: languages[0] || APP_I18N_OPTIONS.sourceLang,
+    lang: languages[0] || getDefaultLanguage(),
     locales: headerLocales,
   };
 };

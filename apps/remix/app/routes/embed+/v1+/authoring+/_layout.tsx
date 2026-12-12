@@ -1,4 +1,3 @@
-import { APP_I18N_OPTIONS } from '@documenso/lib/constants/i18n';
 import { captureServerEvent } from '@documenso/lib/server-only/analytics/capture-server-event';
 import { verifyEmbeddingPresignToken } from '@documenso/lib/server-only/embedding-presign/verify-embedding-presign-token';
 import { getOrganisationClaimByTeamId } from '@documenso/lib/server-only/organisation/get-organisation-claims';
@@ -106,7 +105,7 @@ export default function AuthoringLayout() {
         });
       }
 
-      if (language && language !== APP_I18N_OPTIONS.sourceLang) {
+      if (language) {
         void dynamicActivate(language).finally(() => {
           setHasFinishedInit(true);
         });

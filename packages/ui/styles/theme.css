@@ -19,8 +19,8 @@
     --card-border-tint: 112 205 159;
     --card-foreground: 222.2 47.4% 11.2%;
 
-    --field-card: 95 74% 90%;
-    --field-card-border: 95.08 71.08% 67.45%;
+    --field-card: 168 100% 92%;
+    --field-card-border: 167.8 100% 44.5%;
     --field-card-foreground: 222.2 47.4% 11.2%;
 
     --widget: 0 0% 97%;
@@ -29,8 +29,8 @@
     --border: 214.3 31.8% 91.4%;
     --input: 214.3 31.8% 91.4%;
 
-    --primary: 95.08 71.08% 67.45%;
-    --primary-foreground: 95.08 71.08% 10%;
+    --primary: 167.8 100% 44.5%;
+    --primary-foreground: 184 36% 6%;
 
     --secondary: 210 40% 96.1%;
     --secondary-foreground: 222.2 47.4% 11.2%;
@@ -41,7 +41,7 @@
     --destructive: 0 100% 50%;
     --destructive-foreground: 210 40% 98%;
 
-    --ring: 95.08 71.08% 67.45%;
+    --ring: 167.8 100% 44.5%;
 
     --radius: 0.5rem;
 
@@ -82,18 +82,18 @@
     --new-white-800: 0, 0%, 90%;
     --new-white-900: 0, 0%, 100%;
 
-    /* Primary - Green */
-    --new-primary-50: 98, 73%, 97%;
-    --new-primary-100: 95, 73%, 94%;
-    --new-primary-200: 94, 70%, 87%;
-    --new-primary-300: 95, 71%, 81%;
-    --new-primary-400: 95, 71%, 74%;
-    --new-primary-500: 95, 71%, 67%;
-    --new-primary-600: 95, 71%, 54%;
-    --new-primary-700: 95, 71%, 41%;
-    --new-primary-800: 95, 71%, 27%;
-    --new-primary-900: 95, 72%, 14%;
-    --new-primary-950: 95, 72%, 7%;
+    /* Primary - QWize teal (#00e3b5) */
+    --new-primary-50: 168, 100%, 96%;
+    --new-primary-100: 168, 100%, 92%;
+    --new-primary-200: 168, 100%, 84%;
+    --new-primary-300: 168, 100%, 72%;
+    --new-primary-400: 168, 100%, 58%;
+    --new-primary-500: 168, 100%, 45%;
+    --new-primary-600: 168, 100%, 36%;
+    --new-primary-700: 168, 100%, 28%;
+    --new-primary-800: 168, 95%, 21%;
+    --new-primary-900: 170, 90%, 15%;
+    --new-primary-950: 176, 80%, 8%;
 
     /* Secondary - Info */
     --new-info-50: 210, 54%, 95%;
@@ -142,41 +142,41 @@
   }
 
   .dark:not(.dark-mode-disabled) {
-    --background: 0 0% 14.9%;
+    --background: 184 36% 8%;
     --foreground: 0 0% 97%;
 
-    --muted: 0 0% 23.4%;
+    --muted: 184 22% 16%;
     --muted-foreground: 0 0% 85%;
 
-    --popover: 0 0% 14.9%;
+    --popover: 184 36% 8%;
     --popover-foreground: 0 0% 90%;
 
-    --card: 0 0% 14.9%;
-    --card-border: 0 0% 27.9%;
+    --card: 184 36% 8%;
+    --card-border: 184 18% 20%;
     --card-border-tint: 112 205 159;
     --card-foreground: 0 0% 95%;
 
-    --widget: 0 0% 14.9%;
-    --widget-foreground: 0 0% 18%;
+    --widget: 184 36% 8%;
+    --widget-foreground: 184 22% 12%;
 
-    --border: 0 0% 27.9%;
-    --input: 0 0% 27.9%;
+    --border: 184 18% 20%;
+    --input: 184 18% 20%;
 
     --field-border: 214.3 31.8% 91.4%;
 
-    --primary: 95.08 71.08% 67.45%;
-    --primary-foreground: 95.08 71.08% 10%;
+    --primary: 167.8 100% 44.5%;
+    --primary-foreground: 184 36% 6%;
 
-    --secondary: 0 0% 23.4%;
-    --secondary-foreground: 95.08 71.08% 67.45%;
+    --secondary: 184 22% 16%;
+    --secondary-foreground: 167.8 100% 44.5%;
 
-    --accent: 0 0% 27.9%;
-    --accent-foreground: 95.08 71.08% 67.45%;
+    --accent: 184 18% 20%;
+    --accent-foreground: 167.8 100% 44.5%;
 
     --destructive: 0 87% 62%;
     --destructive-foreground: 0 0% 98%;
 
-    --ring: 95.08 71.08% 67.45%;
+    --ring: 167.8 100% 44.5%;
 
     --radius: 0.5rem;
 
@@ -184,7 +184,7 @@
 
     --gold: 47.9 95.8% 53.1%;
 
-    --envelope-editor-background: 0 0% 14.9%;
+    --envelope-editor-background: 184 36% 8%;
   }
 }
 

@@ -16719,3 +16719,183 @@ msgstr ""
 #: packages/ui/primitives/signature-pad/signature-pad-upload.tsx
 msgid "Zoom out"
 msgstr ""
+
+#: packages/email/templates/organisation-account-link-confirmation.tsx
+msgid "<0>{organisationName}</0> has requested to link your current QWize Assinaturas account to their organisation."
+msgstr "<0>{organisationName}</0> solicitou vincular sua conta atual do QWize Assinaturas à organização deles."
+
+#: packages/email/templates/confirm-team-email.tsx
+msgid "<0>{teamName}</0> has requested to use your email address for their team on QWize Assinaturas."
+msgstr "<0>{teamName}</0> solicitou o uso do seu endereço de e-mail para a equipe deles no QWize Assinaturas."
+
+#: packages/email/templates/organisation-join.tsx
+msgid "A member has joined your organisation on QWize Assinaturas"
+msgstr "Um membro entrou na sua organização no QWize Assinaturas"
+
+#: packages/email/templates/organisation-leave.tsx
+msgid "A member has left your organisation on QWize Assinaturas"
+msgstr "Um membro deixou sua organização no QWize Assinaturas"
+
+#: packages/email/templates/organisation-account-link-confirmation.tsx
+msgid "A request has been made to link your QWize Assinaturas account"
+msgstr "Uma solicitação foi feita para vincular sua conta QWize Assinaturas"
+
+#. placeholder {0}: team.name
+#: packages/lib/server-only/team/create-team-email-verification.ts
+msgid "A request to use your email has been initiated by {0} on QWize Assinaturas"
+msgstr "Uma solicitação para usar seu e-mail foi iniciada por {0} no QWize Assinaturas"
+
+#: apps/remix/app/components/dialogs/webhook-create-dialog.tsx
+#: apps/remix/app/components/dialogs/webhook-edit-dialog.tsx
+msgid "A secret that will be sent to your URL so you can verify that the request has been sent by QWize Assinaturas."
+msgstr "Um segredo que será enviado para sua URL para que você possa verificar se a solicitação foi enviada pelo QWize Assinaturas."
+
+#: packages/email/templates/organisation-invite.tsx
+msgid "Accept invitation to join an organisation on QWize Assinaturas"
+msgstr "Aceitar convite para entrar em uma organização no QWize Assinaturas"
+
+#: packages/email/templates/confirm-team-email.tsx
+msgid "Accept team email request for {teamName} on QWize Assinaturas"
+msgstr "Aceitar solicitação de e-mail da equipe para {teamName} no QWize Assinaturas"
+
+#: packages/email/template-components/template-admin-user-created.tsx
+msgid "An administrator has created a QWize Assinaturas account for you."
+msgstr "Um administrador criou uma conta no QWize Assinaturas para você."
+
+#: apps/remix/app/components/forms/editor/editor-field-advanced-form.tsx
+msgid "An identifier for your own systems. Not used by QWize Assinaturas."
+msgstr "Um identificador para os seus próprios sistemas. Não é usado pelo QWize Assinaturas."
+
+#: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
+msgid "By proceeding to use the electronic signature service provided by QWize Assinaturas, you affirm that you have read and understood this disclosure. You agree to all terms and conditions related to the use of electronic signatures and electronic transactions as outlined herein."
+msgstr "Ao prosseguir com o uso do serviço de assinatura eletrônica fornecido pela QWize Assinaturas, você afirma que leu e compreendeu esta divulgação. Você concorda com todos os termos e condições relacionados ao uso de assinaturas eletrônicas e transações eletrônicas conforme descrito aqui."
+
+#: apps/remix/app/routes/embed+/auth+/popup.tsx
+msgid "Could not connect to the QWize Assinaturas embed. Close this window and try again."
+msgstr "Não foi possível conectar ao embed do QWize Assinaturas. Feche esta janela e tente novamente."
+
+#: packages/email/templates/organisation-invite.tsx
+msgid "Join {organisationName} on QWize Assinaturas"
+msgstr "Junte-se a {organisationName} no QWize Assinaturas"
+
+#: packages/email/templates/organisation-account-link-confirmation.tsx
+msgid "Link your QWize Assinaturas account"
+msgstr "Vincule sua conta QWize Assinaturas"
+
+#: apps/remix/app/components/dialogs/account-delete-dialog.tsx
+msgid "QWize Assinaturas will delete <0>all of your documents</0>, along with all of your completed documents, signatures, and all other resources belonging to your Account."
+msgstr "A QWize Assinaturas excluirá <0>todos os seus documentos</0>, juntamente com todos os seus documentos concluídos, assinaturas e todos os outros recursos pertencentes à sua conta."
+
+#: apps/remix/app/routes/_authenticated+/o.$orgUrl.support.tsx
+msgid "Read our documentation to get started with QWize Assinaturas."
+msgstr "Leia nossa documentação para começar com o QWize Assinaturas."
+
+#: apps/remix/app/routes/_unauthenticated+/o.$orgUrl.signin.tsx
+msgid "Return to QWize Assinaturas sign in page here"
+msgstr "Retornar para a página de login do QWize Assinaturas aqui"
+
+#: apps/remix/app/routes/_authenticated+/settings+/security.sessions.tsx
+msgid "Sessions created by signing in to QWize Assinaturas embedded on another website."
+msgstr "Sessões criadas ao entrar no QWize Assinaturas incorporado em outro site."
+
+#: packages/email/templates/admin-user-created.tsx
+msgid "Set your password for QWize Assinaturas"
+msgstr "Defina sua senha do QWize Assinaturas"
+
+#: apps/remix/app/routes/_recipient+/_layout.tsx
+msgid "Sign Document - QWize Assinaturas"
+msgstr "Assinar documento - QWize Assinaturas"
+
+#: apps/remix/app/routes/embed+/auth+/popup.tsx
+msgid "Sign in to QWize Assinaturas to continue"
+msgstr "Entre no QWize Assinaturas para continuar"
+
+#. placeholder {0}: team.name
+#: packages/lib/server-only/team/delete-team.ts
+msgid "Team \"{0}\" has been deleted on QWize Assinaturas"
+msgstr "A equipe \"{0}\" foi excluída no QWize Assinaturas"
+
+#: packages/email/templates/team-email-removed.tsx
+msgid "Team email removed for {teamName} on QWize Assinaturas"
+msgstr "E-mail da equipe removido para {teamName} no QWize Assinaturas"
+
+#: apps/remix/app/routes/_unauthenticated+/articles.signature-disclosure.tsx
+msgid "Thank you for using QWize Assinaturas to perform your electronic document signing. The purpose of this disclosure is to inform you about the process, legality, and your rights regarding the use of electronic signatures on our platform. By opting to use an electronic signature, you are agreeing to the terms and conditions outlined below."
+msgstr "Obrigado por usar o QWize Assinaturas para realizar sua assinatura eletrônica de documentos. O objetivo desta divulgação é informá-lo sobre o processo, legalidade e seus direitos em relação ao uso de assinaturas eletrônicas em nossa plataforma. Ao optar por usar uma assinatura eletrônica, você concorda com os termos e condições descritos abaixo."
+
+#: apps/remix/app/components/dialogs/webhook-create-dialog.tsx
+#: apps/remix/app/components/dialogs/webhook-edit-dialog.tsx
+msgid "The URL for QWize Assinaturas to send webhook events to."
+msgstr "A URL para o QWize Assinaturas enviar eventos de webhook."
+
+#: apps/remix/app/components/general/document/document-certificate-qr-view.tsx
+msgid "This document is available in your QWize Assinaturas account. You can view more details, recipients, and audit logs there."
+msgstr "Este documento está disponível em sua conta QWize Assinaturas. Você pode ver mais detalhes, destinatários e logs de auditoria lá."
+
+#: packages/email/template-components/template-footer.tsx
+msgid "This document was sent using <0>QWize Assinaturas</0>."
+msgstr "Este documento foi enviado usando o <0>QWize Assinaturas</0>."
+
+#: apps/remix/app/routes/embed+/auth+/popup.tsx
+msgid "This window must be opened from a QWize Assinaturas embed."
+msgstr "Esta janela deve ser aberta a partir de um embed do QWize Assinaturas."
+
+#: apps/remix/app/components/dialogs/token-create-dialog.tsx
+msgid "Use API tokens to authenticate with the QWize Assinaturas API."
+msgstr "Use tokens de API para se autenticar na API do QWize Assinaturas."
+
+#: apps/remix/app/routes/_recipient+/sign.$token+/_index.tsx
+#: apps/remix/app/routes/_recipient+/sign.$token+/_index.tsx
+msgid "Want to send slick signing links like this one? <0>Check out QWize Assinaturas</0>."
+msgstr "Quer enviar links de assinatura como este? <0>Conheça o QWize Assinaturas</0>."
+
+#: packages/lib/jobs/definitions/emails/send-admin-user-created-email.handler.ts
+msgid "Welcome to QWize Assinaturas"
+msgstr "Bem-vindo ao QWize Assinaturas"
+
+#: packages/email/template-components/template-admin-user-created.tsx
+#: packages/email/template-components/template-confirmation-email.tsx
+msgid "Welcome to QWize Assinaturas!"
+msgstr "Bem-vindo ao QWize Assinaturas!"
+
+#: apps/remix/app/routes/_profile+/p.$url.tsx
+msgid "While waiting for them to do so you can create your own QWize Assinaturas account and get started with document signing right away."
+msgstr "Enquanto espera que eles façam isso, você pode criar sua própria conta QWize Assinaturas e começar a assinar documentos imediatamente."
+
+#: packages/email/templates/confirm-team-email.tsx
+msgid "You can revoke access at any time in your team settings on QWize Assinaturas <0>here</0>."
+msgstr "Você pode revogar o acesso a qualquer momento nas configurações da equipe no QWize Assinaturas <0>aqui</0>."
+
+#. placeholder {0}: organisation.name
+#: packages/lib/server-only/organisation/create-organisation-member-invites.ts
+msgid "You have been invited to join {0} on QWize Assinaturas"
+msgstr "Você foi convidado para participar de {0} no QWize Assinaturas"
+
+#: apps/remix/app/routes/_unauthenticated+/organisation.invite.$token.tsx
+msgid "You have been invited to join <0>{organisationName}</0> on QWize Assinaturas."
+msgstr "Você foi convidado para participar de <0>{organisationName}</0> no QWize Assinaturas."
+
+#: apps/remix/app/routes/_unauthenticated+/verify-email.$token.tsx
+msgid "Your email has already been confirmed. You can now use all features of QWize Assinaturas."
+msgstr "Seu e-mail já foi confirmado. Agora você pode usar todos os recursos do QWize Assinaturas."
+
+#: apps/remix/app/routes/_unauthenticated+/verify-email.$token.tsx
+msgid "Your email has been successfully confirmed! You can now use all features of QWize Assinaturas."
+msgstr "Seu e-mail foi confirmado com sucesso! Agora você pode usar todos os recursos do QWize Assinaturas."
+
+#: apps/remix/app/components/general/organisations/organisation-billing-banner.tsx
+msgid "Your plan is no longer valid. Please subscribe to a new plan to continue using QWize Assinaturas."
+msgstr "Seu plano não é mais válido. Por favor, assine um novo plano para continuar usando o QWize Assinaturas."
+
+#: packages/email/templates/account-disabled.tsx
+#: packages/lib/jobs/definitions/emails/send-account-disabled-email.handler.ts
+msgid "Your QWize Assinaturas account has been disabled"
+msgstr "Sua conta do QWize Assinaturas foi desativada"
+
+#: apps/remix/app/components/general/app-nav-mobile.tsx
+msgid "Based on Documenso © Documenso, Inc., licensed under"
+msgstr "Baseado no Documenso © Documenso, Inc., licenciado sob"
+
+#: apps/remix/app/components/general/public-legal-links.tsx
+msgid "Source code"
+msgstr "Código-fonte"
