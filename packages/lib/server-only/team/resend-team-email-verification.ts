@@ -1,3 +1,4 @@
+import { getEmailDeliveryState } from '@documenso/email/transports/resend-with-retry';
 import { TEAM_MEMBER_ROLE_PERMISSIONS_MAP } from '@documenso/lib/constants/teams';
 import { AppError } from '@documenso/lib/errors/app-error';
 import { createTokenVerification } from '@documenso/lib/utils/token-verification';
@@ -60,8 +61,13 @@ export const resendTeamEmailVerification = async ({
   try {
     await sendTeamEmailVerificationEmail(emailVerification.email, token, team);
   } catch (error) {
-    // The new link never reached the user, so put the previous one back. Only if the token is still
-    // ours, so a concurrent resend is not undone.
+    // Put the previous link back only when the transport says the email certainly did not go out.
+    // After a timeout or network error the new link may have arrived, so it stays valid. Only if
+    // the token is still ours, so a concurrent resend is not undone.
+    if (getEmailDeliveryState(error) !== 'not-sent') {
+      throw error;
+    }
+
     await prisma.teamEmailVerification
       .updateMany({
         where: {

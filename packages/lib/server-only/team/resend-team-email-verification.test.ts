@@ -36,11 +36,16 @@ describe('resendTeamEmailVerification', () => {
     expect(prismaMock.teamEmailVerification.updateMany).not.toHaveBeenCalled();
   });
 
-  it('restores the previous token when the email fails', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    sendMock.mockRejectedValue(new Error('[500]: application_error Unable to fetch data.'));
+  const markedError = (state: 'not-sent' | 'unknown') =>
+    Object.defineProperty(new Error('[422]: validation_error Bad'), Symbol.for('documenso.email.delivery-state'), {
+      value: state,
+    });
 
-    await expect(resendTeamEmailVerification({ userId: 1, teamId: 1 })).rejects.toThrow('Unable to fetch data');
+  it('restores the previous token when the email certainly did not go out', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    sendMock.mockRejectedValue(markedError('not-sent'));
+
+    await expect(resendTeamEmailVerification({ userId: 1, teamId: 1 })).rejects.toThrow('validation_error');
 
     const newToken = prismaMock.teamEmailVerification.update.mock.calls[0][0].data.token;
 
@@ -49,5 +54,17 @@ describe('resendTeamEmailVerification', () => {
       where: { teamId: 1, token: newToken },
       data: { token: 'old-token', expiresAt: previousExpiresAt },
     });
+  });
+
+  it.each([
+    ['delivery unknown (timeout, network)', markedError('unknown')],
+    ['error without delivery state', new Error('[500]: application_error Unable to fetch data.')],
+  ])('keeps the new token when the email may have arrived: %s', async (_label, error) => {
+    sendMock.mockRejectedValue(error);
+
+    await expect(resendTeamEmailVerification({ userId: 1, teamId: 1 })).rejects.toThrow();
+
+    expect(prismaMock.teamEmailVerification.update).toHaveBeenCalledTimes(1);
+    expect(prismaMock.teamEmailVerification.updateMany).not.toHaveBeenCalled();
   });
 });
