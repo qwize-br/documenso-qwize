@@ -36,7 +36,8 @@ services:
     env_file:
       - .env
     # O DNS do host (resolver da VPC) falha com frequencia e derruba o envio pelo Resend.
-    # Igual ao que ja esta configurado no Dokploy.
+    # Igual ao que ja esta configurado no Dokploy. Os nomes dos servicos (database, mailpit)
+    # seguem resolvendo pelo DNS interno do Docker; nao use no .env nomes que so a VPC conhece.
     dns:
       - 1.1.1.1
       - 8.8.8.8
