@@ -25,6 +25,10 @@ const storage = globalStore[STORAGE_KEY];
 /**
  * Runs `fn` as background work: emails sent inside it get the longer background retry budget and
  * an Idempotency-Key derived from `idempotencyScope` and the message content.
+ *
+ * Only the local job provider (packages/lib/jobs/client/local.ts, the default) calls this. With
+ * NEXT_PRIVATE_JOBS_PROVIDER=bullmq or inngest, emails sent by jobs use the sync policy and a new
+ * key per sendMail, so a job re-run can send the email again, as before this transport existed.
  */
 export const runInEmailSendScope = <T>(scope: EmailSendScope, fn: () => T): T => storage.run(scope, fn);
 

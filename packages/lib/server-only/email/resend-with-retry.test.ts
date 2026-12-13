@@ -1,9 +1,11 @@
 import {
   createResendTransportWithRetry,
   type EmailRetryPolicy,
+  getEmailDeliveryState,
   isRetryableResendError,
 } from '@documenso/email/transports/resend-with-retry';
 import { runInEmailSendScope } from '@documenso/email/transports/send-scope';
+import { ResendTransport } from '@documenso/nodemailer-resend';
 import { createTransport } from 'nodemailer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -154,8 +156,15 @@ describe('error format of nodemailer-resend + resend SDK (contract)', () => {
       '409 concurrent_idempotent_requests',
       json(409, { statusCode: 409, name: 'concurrent_idempotent_requests', message: 'In progress' }),
       '[409]: concurrent_idempotent_requests',
+      true,
+    ],
+    [
+      '409 invalid_idempotent_request',
+      json(409, { statusCode: 409, name: 'invalid_idempotent_request', message: 'Different body' }),
+      '[409]: invalid_idempotent_request',
       false,
     ],
+    ['502 from a gateway with JSON body', json(502, { message: 'Bad gateway' }), '[500]: undefined Bad gateway', true],
     [
       '401 missing_api_key',
       json(401, { statusCode: 401, name: 'missing_api_key', message: 'No key' }),
@@ -215,6 +224,18 @@ describe('createResendTransportWithRetry', () => {
     expect(new Set(calls.map((call) => call.body)).size).toBe(1);
   });
 
+  it('retries 409 concurrent_idempotent_requests with the same key', async () => {
+    const fetchMock = stubFetch([
+      json(409, { statusCode: 409, name: 'concurrent_idempotent_requests', message: 'In progress' }),
+      ok(),
+    ]);
+    const { mailer } = build();
+
+    await expect(mailer.sendMail(message)).resolves.toMatchObject({ messageId: 'email-id' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(new Set(idempotencyKeys()).size).toBe(1);
+  });
+
   it('gives up after maxAttempts', async () => {
     const fetchMock = stubFetch(Array.from({ length: 10 }, networkError));
     const { mailer } = build();
@@ -241,6 +262,92 @@ describe('createResendTransportWithRetry', () => {
 
     await expect(mailer.sendMail({ ...message, to: undefined })).rejects.toThrow();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('still sends the key when the inner transport calls Resend after an await', async () => {
+    const originalSend = ResendTransport.prototype.send;
+
+    vi.spyOn(ResendTransport.prototype, 'send').mockImplementation(function (this: ResendTransport, mail, callback) {
+      void Promise.resolve().then(() => originalSend.call(this, mail, callback));
+    });
+
+    stubFetch([networkError(), ok()]);
+    const { mailer } = build();
+
+    await expect(mailer.sendMail(message)).resolves.toMatchObject({ messageId: 'email-id' });
+    expect(calls).toHaveLength(2);
+    expect(calls.every((call) => call.headers.get('idempotency-key'))).toBe(true);
+    expect(new Set(idempotencyKeys()).size).toBe(1);
+  });
+
+  it('refuses to call Resend outside an attempt, so nothing goes out without a key', async () => {
+    const originalSend = ResendTransport.prototype.send;
+    const detached: Array<() => void> = [];
+
+    // Simulates a version that queues the request and sends it from another async context.
+    vi.spyOn(ResendTransport.prototype, 'send').mockImplementation(function (this: ResendTransport, mail, callback) {
+      detached.push(() => originalSend.call(this, mail, callback));
+    });
+
+    const fetchMock = stubFetch([ok()]);
+    const { mailer, sleep } = build();
+
+    const sending = mailer.sendMail(message).then(
+      () => null,
+      (error: unknown) => error,
+    );
+
+    await vi.waitFor(() => expect(detached).toHaveLength(1));
+    detached[0]();
+
+    const error = await sending;
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain('without an Idempotency-Key');
+    expect(getEmailDeliveryState(error)).toBe('not-sent');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      '4xx on the first attempt',
+      [json(422, { statusCode: 422, name: 'validation_error', message: 'Bad' })],
+      'not-sent',
+    ],
+    [
+      '4xx after a network error',
+      [networkError(), json(429, { statusCode: 429, name: 'rate_limit_exceeded', message: 'Slow down' })],
+      'unknown',
+    ],
+    [
+      '500 internal_server_error',
+      [json(500, { statusCode: 500, name: 'internal_server_error', message: 'x' })],
+      'unknown',
+    ],
+    ['network errors until the limit', Array.from({ length: 10 }, networkError), 'unknown'],
+  ])('marks the delivery state: %s', async (_label, steps, expected) => {
+    stubFetch(steps);
+    const { mailer } = build();
+
+    const error = await mailer.sendMail(message).then(
+      () => null,
+      (rejection: unknown) => rejection,
+    );
+
+    expect(getEmailDeliveryState(error)).toBe(expected);
+  });
+
+  it('marks a local validation error as not sent', async () => {
+    stubFetch([]);
+    const { mailer } = build();
+
+    const error = await mailer.sendMail({ ...message, to: undefined }).then(
+      () => null,
+      (rejection: unknown) => rejection,
+    );
+
+    expect(getEmailDeliveryState(error)).toBe('not-sent');
   });
 
   it('stops before the total budget runs out when attempts are slow', async () => {

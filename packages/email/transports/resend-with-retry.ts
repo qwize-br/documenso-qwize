@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { ResendTransport } from '@documenso/nodemailer-resend';
@@ -55,6 +56,10 @@ const NODEMAILER_RESEND_ERROR = /^\[(\d{3})\]: (\S+) ([\s\S]*)$/;
 // this error with statusCode null, which the transport prints as 500.
 const RESEND_FETCH_FAILED_MESSAGE = 'Unable to fetch data.';
 
+// Resend answers this while it still processes an earlier request with the same Idempotency-Key.
+// Its docs say it is safe to retry, and the key guarantees a single email.
+const RESEND_CONCURRENT_IDEMPOTENT_REQUEST = 'concurrent_idempotent_requests';
+
 export class EmailAttemptTimeoutError extends Error {
   constructor(timeoutMs: number) {
     super(`Resend request timed out after ${timeoutMs}ms`);
@@ -62,9 +67,18 @@ export class EmailAttemptTimeoutError extends Error {
   }
 }
 
+export class EmailIdempotencyKeyMissingError extends Error {
+  constructor() {
+    super('[EMAIL]: Refusing to call Resend without an Idempotency-Key');
+    this.name = 'EmailIdempotencyKeyMissingError';
+  }
+}
+
 /**
- * True only for failures where the request did not get an answer (network error, timeout) or got
- * a 502/503/504. Validation errors, other 4xx and other 5xx are never retried.
+ * True only when repeating with the same Idempotency-Key is safe and may help: no answer (network
+ * error, timeout), 502/503/504, a 5xx JSON body that did not come from the Resend API (no `name`,
+ * so a gateway in between), or Resend's 409 concurrent_idempotent_requests. Validation errors,
+ * other 4xx and Resend's own 5xx are never retried.
  */
 export const isRetryableResendError = (error: unknown): boolean => {
   if (error instanceof EmailAttemptTimeoutError) {
@@ -87,7 +101,63 @@ export const isRetryableResendError = (error: unknown): boolean => {
     return true;
   }
 
-  return statusCode === '500' && name === 'application_error' && message.startsWith(RESEND_FETCH_FAILED_MESSAGE);
+  if (statusCode === '409') {
+    return name === RESEND_CONCURRENT_IDEMPOTENT_REQUEST;
+  }
+
+  if (statusCode !== '500') {
+    return false;
+  }
+
+  // Resend API errors always carry a name. A JSON body without one (and so without statusCode,
+  // printed as 500) came from a proxy or gateway in front of the API.
+  return (name === 'application_error' && message.startsWith(RESEND_FETCH_FAILED_MESSAGE)) || name === 'undefined';
+};
+
+/**
+ * What a failed send means for the recipient, set on the error the transport rejects with.
+ * - `not-sent`: Resend certainly did not send it (rejected locally or with a 4xx, and no earlier
+ *   attempt could have reached it).
+ * - `unknown`: some attempt may have been accepted (timeout, network error, 5xx, 409 concurrent).
+ */
+export type EmailDeliveryState = 'not-sent' | 'unknown';
+
+const DELIVERY_STATE = Symbol.for('documenso.email.delivery-state');
+
+const setDeliveryState = (error: unknown, state: EmailDeliveryState) => {
+  if (error instanceof Error) {
+    Object.defineProperty(error, DELIVERY_STATE, { value: state, configurable: true });
+  }
+};
+
+/** `undefined` when the error did not come from this transport (other transports, render errors). */
+export const getEmailDeliveryState = (error: unknown): EmailDeliveryState | undefined => {
+  if (!(error instanceof Error)) {
+    return undefined;
+  }
+
+  const state: unknown = Reflect.get(error, DELIVERY_STATE);
+
+  return state === 'not-sent' || state === 'unknown' ? state : undefined;
+};
+
+const isCertainlyNotSent = (error: unknown): boolean => {
+  if (error instanceof EmailAttemptTimeoutError || !(error instanceof Error)) {
+    return false;
+  }
+
+  const match = NODEMAILER_RESEND_ERROR.exec(error.message);
+
+  // Not a Resend answer: thrown by the transport before the request (missing to/from, bad
+  // attachment) or the missing-key refusal.
+  if (!match) {
+    return true;
+  }
+
+  const [, statusCode, name] = match;
+  const status = Number(statusCode);
+
+  return status >= 400 && status < 500 && name !== RESEND_CONCURRENT_IDEMPOTENT_REQUEST;
 };
 
 /**
@@ -142,12 +212,15 @@ export type ResendTransportWithRetryOptions = {
   deps?: Partial<RetryDeps>;
 };
 
+type AttemptRequest = { idempotencyScope: string; signal: AbortSignal };
+
 /**
- * Resend transport that retries network failures and 502/503/504 answers.
+ * Resend transport that retries network failures, 502/503/504 and 409 concurrent answers.
  *
  * Every attempt of a message sends the same Idempotency-Key, so Resend accepts it once even when an
  * earlier attempt reached it and only the answer was lost. Inside a background job the key comes
  * from the job id and the request body, so a re-run of the job does not send the email again.
+ * A call to Resend that is not tied to an attempt is refused, so no email goes out without a key.
  */
 export const createResendTransportWithRetry = ({
   apiKey,
@@ -161,24 +234,24 @@ export const createResendTransportWithRetry = ({
   const emails = getResendEmails(inner);
 
   if (!emails) {
+    // Same as before this transport existed: one attempt, no key, no retries.
     console.error('[EMAIL]: Could not attach Idempotency-Key to @documenso/nodemailer-resend, sending without retries');
 
     return inner;
   }
 
-  // Set right before each attempt calls the inner transport, which calls emails.send synchronously.
-  let pendingRequest: { idempotencyScope: string; signal: AbortSignal; used: boolean } | null = null;
+  // Ties each Resend call to the attempt that made it, even if the inner transport reaches
+  // emails.send after an await.
+  const attemptStorage = new AsyncLocalStorage<AttemptRequest>();
 
   const originalSend = emails.send.bind(emails);
 
   emails.send = (payload, options?: CreateEmailRequestOptions) => {
-    const request = pendingRequest;
+    const request = attemptStorage.getStore();
 
     if (!request) {
-      return originalSend(payload, options);
+      return Promise.reject(new EmailIdempotencyKeyMissingError());
     }
-
-    request.used = true;
 
     return originalSend(payload, {
       ...options,
@@ -198,32 +271,22 @@ export const createResendTransportWithRetry = ({
         reject(error);
       }, timeoutMs);
 
-      const request = { idempotencyScope, signal: controller.signal, used: false };
-
-      pendingRequest = request;
-
       try {
-        inner.send(mail, (error, info) => {
-          clearTimeout(timer);
+        attemptStorage.run({ idempotencyScope, signal: controller.signal }, () => {
+          inner.send(mail, (error, info) => {
+            clearTimeout(timer);
 
-          if (error) {
-            reject(error);
-            return;
-          }
+            if (error) {
+              reject(error);
+              return;
+            }
 
-          resolve(info);
+            resolve(info);
+          });
         });
       } catch (error) {
         clearTimeout(timer);
         reject(error);
-      } finally {
-        pendingRequest = null;
-      }
-
-      if (!request.used) {
-        // The request went out without the Idempotency-Key, so it must not be repeated.
-        clearTimeout(timer);
-        reject(new Error('[EMAIL]: Resend request was sent without Idempotency-Key, not retrying'));
       }
     });
 
@@ -235,6 +298,7 @@ export const createResendTransportWithRetry = ({
 
     const startedAt = now();
     const deadline = startedAt + policy.totalTimeoutMs;
+    let mayHaveBeenSent = false;
 
     for (let attempt = 1; ; attempt++) {
       const attemptStartedAt = now();
@@ -246,7 +310,11 @@ export const createResendTransportWithRetry = ({
         const message = error instanceof Error ? error.message : String(error);
         const failedAfterMs = now() - attemptStartedAt;
 
+        mayHaveBeenSent ||= !isCertainlyNotSent(error);
+
         if (!isRetryableResendError(error)) {
+          setDeliveryState(error, mayHaveBeenSent ? 'unknown' : 'not-sent');
+
           throw error;
         }
 
@@ -258,6 +326,8 @@ export const createResendTransportWithRetry = ({
           console.error(
             `[EMAIL]: Resend failed, giving up after ${attempt} attempts in ${now() - startedAt}ms${label}: ${message}`,
           );
+
+          setDeliveryState(error, 'unknown');
 
           throw error;
         }
