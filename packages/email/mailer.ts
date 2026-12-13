@@ -1,9 +1,9 @@
 import { env } from '@documenso/lib/utils/env';
-import { ResendTransport } from '@documenso/nodemailer-resend';
 import type { Transporter } from 'nodemailer';
 import { createTransport } from 'nodemailer';
 
 import { MailChannelsTransport } from './transports/mailchannels';
+import { createResendTransportWithRetry } from './transports/resend-with-retry';
 
 /**
  * Creates a Nodemailer transport object for sending emails.
@@ -18,7 +18,8 @@ import { MailChannelsTransport } from './transports/mailchannels';
  * - **mailchannels**: Uses MailChannelsTransport, requiring:
  *   - `NEXT_PRIVATE_MAILCHANNELS_API_KEY`: API key for MailChannels
  *   - `NEXT_PRIVATE_MAILCHANNELS_ENDPOINT`: Endpoint for MailChannels (optional)
- * - **resend**: Uses ResendTransport, requiring:
+ * - **resend**: Uses ResendTransport with retries on network errors and 502/503/504
+ *   (see transports/resend-with-retry.ts), requiring:
  *   - `NEXT_PRIVATE_RESEND_API_KEY`: API key for Resend
  * - **smtp-api**: Uses a custom SMTP API configuration, requiring:
  *   - `NEXT_PRIVATE_SMTP_HOST`: The SMTP server host
@@ -68,8 +69,8 @@ const getTransport = (): Transporter => {
     }
 
     return createTransport(
-      ResendTransport.makeTransport({
-        apiKey: env('NEXT_PRIVATE_RESEND_API_KEY'),
+      createResendTransportWithRetry({
+        apiKey: env('NEXT_PRIVATE_RESEND_API_KEY') ?? '',
       }),
     );
   }

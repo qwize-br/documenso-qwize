@@ -1,3 +1,4 @@
+import { runInEmailSendScope } from '@documenso/email/transports/send-scope';
 import { prisma } from '@documenso/prisma';
 import { sha256 } from '@noble/hashes/sha2';
 import { BackgroundJobStatus, Prisma } from '@prisma/client';
@@ -295,10 +296,14 @@ export class LocalJobProvider extends BaseJobProvider {
       }
 
       try {
-        await definition.handler({
-          payload,
-          io: this.createJobRunIO(jobId),
-        });
+        // Emails sent by the job get the background retry budget and an Idempotency-Key tied to
+        // the job id, so the re-runs below do not send the same email twice.
+        await runInEmailSendScope({ idempotencyScope: `job:${jobId}` }, async () =>
+          definition.handler({
+            payload,
+            io: this.createJobRunIO(jobId),
+          }),
+        );
 
         backgroundJob = await prisma.backgroundJob.update({
           where: {
