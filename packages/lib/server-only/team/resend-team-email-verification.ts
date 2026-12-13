@@ -57,5 +57,26 @@ export const resendTeamEmailVerification = async ({
 
   // Send email outside any transaction to avoid holding a connection
   // open during network I/O.
-  await sendTeamEmailVerificationEmail(emailVerification.email, token, team);
+  try {
+    await sendTeamEmailVerificationEmail(emailVerification.email, token, team);
+  } catch (error) {
+    // The new link never reached the user, so put the previous one back. Only if the token is still
+    // ours, so a concurrent resend is not undone.
+    await prisma.teamEmailVerification
+      .updateMany({
+        where: {
+          teamId,
+          token,
+        },
+        data: {
+          token: emailVerification.token,
+          expiresAt: emailVerification.expiresAt,
+        },
+      })
+      .catch((restoreError) =>
+        console.error('[TEAM_EMAIL]: Could not restore the previous verification token', restoreError),
+      );
+
+    throw error;
+  }
 };
