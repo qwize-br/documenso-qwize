@@ -34,7 +34,7 @@ Padrões em código: `packages/lib/constants/email.ts`, `send-forgot-password.ts
 **Entrega:**
 - `.github/workflows/qwize-image.yml` (build da imagem `ghcr.io/qwize-br/documenso-qwize`; em tag `qwize-v*` exige que o commit esteja na `qwize/main`)
 - `.github/workflows/qwize-check.yml` (PR para `qwize/main`: Biome, vitest de `packages/lib` e typecheck do remix; só `contents: read`, sem segredos; o job `deploy-scripts` roda actionlint, shellcheck e os testes do deploy contra um Dokploy falso)
-- `.github/workflows/qwize-deploy.yml` e `deploy/scripts/dokploy-deploy.sh` (deploy automático de produção; ver "Deploy automático" abaixo). Testes: `bash deploy/scripts/tests/run.sh` (sobe `deploy/scripts/tests/fake_dokploy.py` local; não chama o Dokploy real)
+- `.github/workflows/qwize-deploy.yml`, `deploy/scripts/choose-tag.sh` e `deploy/scripts/dokploy-deploy.sh` (deploy automático de produção; ver "Deploy automático" abaixo). Testes: `bash deploy/scripts/tests/run.sh` (sobe `deploy/scripts/tests/fake_dokploy.py` local, com falhas de rede simuladas, e testa a escolha da tag num repositório git temporário; não chama o Dokploy real)
 - Workflows do upstream removidos (`ci`, `codeql`, `deploy`, `publish`, `e2e`, `translations-*`, `stale` etc.) e `dependabot.yml`/`labeler.yml`: eles dependem de segredos e runners do upstream. O `deploy.yml` do upstream, por exemplo, tenta empurrar a branch `release` a cada tag.
 - `deploy/docker-compose.hml.yml` e `deploy/env.example` (homologação no Dokploy; só nomes de variáveis, sem valores)
 - **E-mail pelo Resend da QWize** (domínio `qwize.io` verificado): `NEXT_PRIVATE_SMTP_TRANSPORT=resend`, `NEXT_PRIVATE_RESEND_API_KEY` (segredo, só na aba Environment), `NEXT_PRIVATE_SMTP_FROM_ADDRESS=assinaturas@qwize.io`, `NEXT_PRIVATE_SMTP_FROM_NAME=QWize Assinaturas`. O Mailpit fica no profile opcional `mailpit` do compose, só para teste local (`docker compose --profile mailpit up`, com transporte `smtp-auth`, host `mailpit`, porta 1025). Migração de um ambiente que já rodava o Mailpit sem profile: o profile não remove o container existente. Troque primeiro o env para o Resend, faça o redeploy e então remova o órfão: `docker rm -f <appName>-mailpit-1` (ou `docker compose -p <appName> --profile mailpit rm -sf mailpit`); na homologação, `docker rm -f documenso-hml-iqb5yu-mailpit-1` no QWIZE2.
@@ -68,41 +68,51 @@ Atualize também o campo "Versão base" acima.
 
 ## Deploy automático (produção)
 
-Produção é o compose raw `assinaturas` no Dokploy de `painel.qwize.io` (servidor opus-qwize1), com `image: ghcr.io/qwize-br/documenso-qwize:${IMAGE_TAG}` e `pull_policy: always`. URL pública `https://assinaturas.qwize.io`, saúde em `/api/health`.
+Produção é o compose raw `assinaturas` (appName `documenso-prod-wrvqjj`) no Dokploy de `painel.qwize.io` (servidor opus-qwize1), com `image: ghcr.io/qwize-br/documenso-qwize:${IMAGE_TAG}`, `pull_policy: always` e `healthcheck` no serviço `documenso`. URL pública `https://assinaturas.qwize.io`, saúde em `/api/health`.
 
-**Como funciona** (`.github/workflows/qwize-deploy.yml`):
+**Como funciona** (`.github/workflows/qwize-deploy.yml`, lógica em `deploy/scripts/choose-tag.sh` e `deploy/scripts/dokploy-deploy.sh`):
 
 1. Merge na `qwize/main` → o `QWize image` publica `sha-<7 caracteres>` do commit.
-2. Quando ele termina com sucesso, o `QWize deploy` roda no Environment `production`. Se o commit já não for a ponta da `qwize/main` (um build antigo refeito, por exemplo), ele não faz nada: o deploy do commit mais novo cuida disso.
-3. Confere que a imagem existe no GHCR, lê o compose (`compose.one`), guarda a `IMAGE_TAG` atual como tag anterior (aparece no resumo do job) e troca **só** a linha `IMAGE_TAG` do env com `jq` (`compose.update`). Relê o compose e confere que o resto do env ficou igual. O env nunca é impresso; os valores dele e a chave são mascarados no log.
-4. Dispara `compose.deploy` e acompanha `deployment.allByCompose` até `done` ou `error` (prazo de 20 min). Em `error` (o caso comum é o `docker pull` do ghcr.io falhar na rede da OpusTech, com o contêiner antigo ainda no ar), espera 30 s e repete, até 3 tentativas.
-5. Depois do `done`, exige 5 respostas 200 seguidas de `/api/health` (a cada 10 s, em até 10 min).
-6. Se a saúde não estabilizar: volta `IMAGE_TAG` para a tag anterior, refaz o deploy (com as mesmas repetições), confere a saúde e **falha o job** dizendo se a volta deu certo. Se os 3 deploys terminarem em `error`: restaura `IMAGE_TAG` para a anterior (a produção continua no contêiner antigo), confere a saúde e falha o job; só refaz o deploy da anterior se a saúde tiver caído.
+2. Quando ele termina com sucesso, o job **prepare** (sem Environment e fora da fila) escolhe a versão: `sha-<7>` do commit, só se ele ainda for a ponta da `qwize/main` (um build antigo refeito não faz nada). Confere que a imagem existe no GHCR e que o label `org.opencontainers.image.revision` dela é esse commit.
+3. O job **deploy** roda no Environment `production`, na fila. Confere de novo se o commit ainda é a ponta (pode ter entrado outro enquanto esperava). Lê o compose (`compose.one`) e, antes de qualquer escrita, recusa se: o `appName` não for `DOKPLOY_COMPOSE_APPNAME`; o env não tiver exatamente uma linha `IMAGE_TAG`; tiver menos chaves que `DOKPLOY_ENV_MIN_KEYS`; faltar alguma chave obrigatória (`NEXT_PRIVATE_DATABASE_URL`, `NEXTAUTH_SECRET`, `NEXT_PRIVATE_ENCRYPTION_KEY`, `NEXT_PRIVATE_ENCRYPTION_SECONDARY_KEY`, `NEXT_PRIVATE_RESEND_API_KEY`, `NEXT_PUBLIC_WEBAPP_URL`); ou `NEXT_PUBLIC_WEBAPP_URL` não for `https://assinaturas.qwize.io`.
+4. Guarda a `IMAGE_TAG` atual como tag anterior (resumo do job) e troca **só** essa linha com `jq` (`compose.update`). Depois relê o compose e decide pelo que leu, não pela resposta do POST: se a resposta se perdeu mas a troca entrou, segue; se não entrou, para e diz a tag relida. O resto do env precisa continuar igual. O env nunca é impresso; os valores com cara de segredo e a chave são mascarados no log.
+5. Dispara `compose.deploy` (uma chamada só, porque não é idempotente) e acompanha `deployment.allByCompose` até `done` ou `error` (prazo de 15 min). Se a resposta do POST se perder, procura o deployment novo antes de repetir. Em `error` (o caso comum é o `docker pull` do ghcr.io falhar na rede da OpusTech, com o contêiner antigo ainda no ar), espera 30 s e repete, até 3 tentativas. Se nenhum deploy chegou a ser criado, volta a `IMAGE_TAG` para a anterior.
+6. Saúde, por até 10 min. Sinal principal: o contêiner do serviço `documenso` pelo Dokploy (`docker.getContainersByAppNameMatch`), que precisa estar `running`, ter subido depois do início do deploy e estar `(healthy)` em 3 checagens seguidas. Segundo sinal: `/api/health` pela URL pública com 200 (2 seguidas). Se a chave não tiver acesso à lista de contêineres (401/403), usa só a URL (5 respostas 200 seguidas). Timeout ou conexão perdida não contam para nenhum lado; cada checagem já repete a conexão internamente.
+7. Só volta sozinho com evidência de falha: contêiner `unhealthy`, reiniciando ou parado em 3 checagens seguidas, ou 6 respostas HTTP reais diferentes de 200 seguidas. Aí volta `IMAGE_TAG` para a anterior, refaz o deploy, confere a saúde e **falha o job** dizendo se a volta deu certo. Se não deu para confirmar nada (rede fora, contêiner não recriado), o job falha com `result=unknown` e **não** volta.
 
-Fila: o job usa `concurrency: qwize-deploy-production` com `cancel-in-progress: false`. Dois merges seguidos não rodam em paralelo; o que está rodando termina, e da fila o GitHub mantém só o mais novo.
+Fila: só o job deploy usa `concurrency: qwize-deploy-production` com `cancel-in-progress: false`. Dois merges seguidos não rodam em paralelo; o que está rodando termina, e da fila o GitHub mantém só o mais novo. O prepare e o ensaio ficam fora dessa fila.
+
+**Migrações e rollback.** O contêiner roda `prisma migrate deploy` ao subir, e o rollback não desfaz o schema. Por isso o rollback automático fica **desligado** quando o diff entre a tag anterior e a nova mexe em `packages/prisma/migrations` (ou quando não dá para achar os commits das duas tags no git). Nesse caso, se a saúde falhar, o job falha com `result=unhealthy` e a produção fica na versão nova para decisão manual. Release com migração não aditiva (remove ou renomeia coluna/tabela, muda tipo): faça backup do banco antes do merge e trate a volta como manual, porque a versão anterior pode não funcionar sobre o schema novo; se precisar voltar, restaure o backup antes de implantar a tag anterior.
 
 **Configuração (uma vez, feita pelo André; o workflow não cria nada):**
 
 Em Settings → Environments → **New environment** `production`:
 - **Secrets:** `DOKPLOY_URL` (`https://painel.qwize.io`, sem `/api`) e `DOKPLOY_API_KEY`.
-- **Variables:** `DOKPLOY_COMPOSE_ID` = `kc8lMCh81NB8HSzjQZXoy`. Opcional: `QWIZE_HEALTH_URL` (padrão `https://assinaturas.qwize.io/api/health`).
-- **Deployment branches and tags:** "Selected branches" com só `qwize/main`, para que nenhum outro branch use os segredos. Required reviewers é opcional (se ligar, cada deploy espera aprovação).
-- **Chave do Dokploy:** gere a API key com um usuário do Dokploy criado só para isso, com acesso apenas ao projeto `assinaturas` (permissão de ler e fazer deploy desse compose, sem acesso a outros projetos, servidores ou configurações). Não use a chave de um admin: `compose.one` devolve o env inteiro com segredos.
+- **Variables:** `DOKPLOY_COMPOSE_ID` = `kc8lMCh81NB8HSzjQZXoy`, `DOKPLOY_COMPOSE_APPNAME` = `documenso-prod-wrvqjj`, `DOKPLOY_ENV_MIN_KEYS` = `27` (número de chaves do env de produção hoje; ajuste se acrescentar ou remover variáveis).
+- **Deployment branches and tags:** "Selected branches" com só `qwize/main`, para que nenhum outro branch use os segredos. O workflow também só roda na `qwize/main`. Required reviewers é opcional (se ligar, cada deploy espera aprovação).
+- **Chave do Dokploy:** gere a API key com um usuário do Dokploy criado só para isso, com acesso apenas ao projeto `assinaturas` (ler e fazer deploy desse compose, sem acesso a outros projetos, servidores ou configurações). Não use a chave de um admin: `compose.one` devolve o env inteiro com segredos. Confira uma vez que a chave recebe 401/403 em `compose.one` de outro projeto. Se ela não puder listar contêineres, o deploy funciona só com a URL pública.
 - O pacote do GHCR precisa ser legível pelo Dokploy (público, ou registro `ghcr.io` cadastrado no Dokploy) e pelo workflow (o repositório já tem acesso ao pacote que ele publica).
+- Depois de cadastrar, rode um **ensaio** (abaixo): ele valida o compose com as mesmas regras do deploy e mostra o contêiner e a saúde.
 
-**Como voltar uma versão:** Actions → **QWize deploy** → Run workflow (ref `qwize/main`), `modo: deploy`, `tag:` a tag desejada (ex.: a "Tag anterior" do resumo do último deploy, ou `sha-<7>` de qualquer commit da `qwize/main` cujo build passou). Vazio implanta `sha-<7>` da ref escolhida, o que serve para refazer o deploy atual. Pela linha de comando:
+**Como voltar uma versão:** Actions → **QWize deploy** → Run workflow (ref `qwize/main`), `modo: deploy`, `tag:` a versão desejada. Só são aceitas `sha-<7 hex>` de um commit que está na `qwize/main` (ex.: a "Tag anterior" do resumo do último deploy) ou uma tag git `qwize-v*` da `qwize/main`; imagens de branch `feature/**` são recusadas. Vazio implanta `sha-<7>` da ponta da `qwize/main`, o que serve para refazer o deploy atual. Antes de voltar para trás de uma migração, leia "Migrações e rollback". Pela linha de comando:
 
 ```bash
 gh workflow run qwize-deploy.yml -R qwize-br/documenso-qwize --ref qwize/main -f modo=deploy -f tag=sha-1a2b3c4
 gh workflow run qwize-deploy.yml -R qwize-br/documenso-qwize --ref qwize/main -f modo=ensaio   # só lê o estado
 ```
 
-`modo: ensaio` (padrão do disparo manual) só lê: mostra a `IMAGE_TAG` atual, a tag que seria aplicada, os últimos deployments e o HTTP da saúde. Não muda nada e não entra na fila dos deploys.
+`modo: ensaio` (padrão do disparo manual) só lê: valida o compose, mostra a `IMAGE_TAG` atual, a tag que seria aplicada, se o rollback automático estaria ligado, os últimos deployments, o contêiner e o HTTP da saúde. Não muda nada e não entra na fila dos deploys.
 
-**Se o deploy falhar:** a mensagem de erro do job diz o que aconteceu e em que tag a produção ficou.
-- *"Produção segue em X, saudável; IMAGE_TAG restaurado"*: os 3 deploys deram `error`. Veja o log do deployment no Dokploy; se foi o pull, rode de novo o workflow com a mesma tag (`modo: deploy`).
-- *"Produção voltou para X e está saudável"*: a versão nova subiu mas a saúde não passou. Investigue a versão nova (logs do contêiner no Dokploy) antes de tentar de novo.
-- *"A VOLTA PARA X TAMBÉM FALHOU"*: intervenção manual. No painel, confira `IMAGE_TAG` no env do compose, ajuste para uma tag boa e faça Redeploy; confira `https://assinaturas.qwize.io/api/health`.
-- *"não terminou no prazo"* ou *"A API do Dokploy falhou"*: a `IMAGE_TAG` ficou na tag nova. Acompanhe o deployment no painel; para voltar, rode o workflow com a tag anterior indicada na mensagem.
-- *"não existe no GHCR"*: a tag está errada ou o build ainda não terminou.
-- *HTTP 401/403*: `DOKPLOY_API_KEY` errada, expirada ou sem acesso ao compose.
+Cuidados: não edite o env do compose no painel nem clique em Redeploy enquanto o workflow roda. Uma edição feita no segundo entre a leitura e a gravação seria perdida, e um Redeploy manual pode ser confundido com o deployment do workflow.
+
+**Se o deploy falhar:** a mensagem de erro do job diz o que aconteceu e qual `IMAGE_TAG` o script releu no Dokploy. O `result` fica no resumo do job.
+- `failed` *"Produção segue em X, saudável; IMAGE_TAG relida: X"*: os 3 deploys deram `error`, ou nenhum deploy foi criado. Veja o log do deployment no Dokploy; se foi o pull, rode o workflow de novo com a mesma tag (`modo: deploy`).
+- `failed` *"A troca não foi aplicada"* / *"IMAGE_TAG não foi trocada"*: o `compose.update` não entrou; nada foi implantado. Rode de novo.
+- `rolled-back` *"Produção voltou para X e está saudável"*: a versão nova subiu e falhou na saúde. Investigue a versão nova (logs do contêiner no Dokploy) antes de tentar de novo.
+- `unhealthy` *"Rollback automático desligado"*: a versão nova falhou na saúde, mas há migração entre as versões. Decida a volta à mão (backup antes), como em "Migrações e rollback".
+- `unknown` *"não consegui confirmar a saúde"*: o deploy terminou, mas nem o Dokploy nem a URL confirmaram nada. Abra `https://assinaturas.qwize.io` e o contêiner no painel; se estiver tudo bem, não há o que fazer. Também aparece quando o compose não pôde ser relido depois da troca: confira `IMAGE_TAG` no painel.
+- `rollback-failed` *"A VOLTA PARA X TAMBÉM FALHOU"*: intervenção manual. No painel, confira `IMAGE_TAG` no env do compose, ajuste para uma tag boa e faça Redeploy; confira `https://assinaturas.qwize.io/api/health`.
+- `timeout` *"não terminou no prazo"*: o deployment segue no Dokploy e a `IMAGE_TAG` relida está na mensagem. Acompanhe no painel; para voltar, rode o workflow com a tag anterior indicada.
+- `invalid-config` *"Compose recusado: ..."*: o compose lido não bate com o esperado (appName, chaves, URL, linhas `IMAGE_TAG`). Nada foi alterado. Confira as variáveis do Environment e o env no painel.
+- No prepare: *"não existe no GHCR"* (tag errada ou build não terminou), *"foi construída do commit ..."* (a tag não é desse commit), *"não está na qwize/main"* (versão sem revisão).
+- *HTTP 401/403* em `compose.one`: `DOKPLOY_API_KEY` errada, expirada ou sem acesso ao compose.
