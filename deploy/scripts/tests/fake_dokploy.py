@@ -2,21 +2,35 @@
 
 uso: python3 -I fake_dokploy.py <cenario.json> <arquivo-da-porta>
 
-O cenário define api_key, compose_id, env, deploy_results (resultado de cada
-compose.deploy, em ordem; depois do fim, "done"), running_polls (consultas em
-"running" antes do resultado), bad_tags (tags cuja saúde responde 500) e
-hang (o deploy nunca termina). GET /_state devolve o estado para os testes.
+Campos do cenário:
+  api_key, compose_id, app_name, env       o compose que o servidor guarda
+  response_app_name                        appName devolvido (simula outro compose)
+  deploy_results   resultado de cada deployment, em ordem; depois do fim, "done"
+  running_polls    consultas em "running" antes do resultado
+  hang             o deployment nunca termina
+  bad_tags         tags que sobem quebradas (contêiner unhealthy, /api/health 500)
+  health_pattern   respostas de /api/health para tags boas, em ciclo:
+                   "200", "502", "drop" (fecha sem responder) ou "sleep" (demora 2 s)
+  bad_health       resposta de /api/health para tags ruins (padrão "500")
+  containers       "ok" (padrão), "403" ou "missing" (lista sem o serviço)
+  starting_polls   consultas em "health: starting" depois de o contêiner subir
+  not_recreated    o deploy não recria o contêiner
+  faults           [{method, path, nth: [1, 2] ou "all", action}] com action:
+                   "drop", "502" (sem aplicar) ou "apply_then_drop", "apply_then_502"
+GET /_state devolve o estado para os testes.
 """
 import json
 import re
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 scenario = json.load(open(sys.argv[1]))
 lock = threading.Lock()
 TAG_RE = re.compile(r"^[ \t]*IMAGE_TAG[ \t]*=[ \t]*[\"']?([^\"'\r\n]*)[\"']?\r?$", re.M)
+APP = scenario.get("app_name", "documenso-prod-test")
 
 
 def env_tag(env):
@@ -27,15 +41,34 @@ def env_tag(env):
 state = {
     "env": scenario["env"],
     "deployed_tag": env_tag(scenario["env"]),
+    "container_started": time.time() - 7200,
+    "container_polls": 0,
     "deployments": [],
     "deploy_calls": 0,
     "updates": [],
     "requests": [],
+    "counts": {},
+    "health_calls": 0,
     "polls": {},
 }
 
 
+def uptime(seconds):
+    s = int(seconds)
+    if s < 60:
+        return f"{s} seconds"
+    if s < 120:
+        return "About a minute"
+    if s < 3600:
+        return f"{s // 60} minutes"
+    if s < 7200:
+        return "About an hour"
+    return f"{s // 3600} hours"
+
+
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+
     def log_message(self, *args):
         pass
 
@@ -47,12 +80,53 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def drop(self):
+        self.close_connection = True
+
+    def fault(self, method, path):
+        key = f"{method} {path}"
+        n = state["counts"].get(key, 0) + 1
+        state["counts"][key] = n
+        for f in scenario.get("faults", []):
+            if f["method"] == method and f["path"] == path and (f["nth"] == "all" or n in f["nth"]):
+                return f["action"]
+        return None
+
     def authed(self):
         if self.headers.get("x-api-key") != scenario["api_key"]:
             # Corpo com dado sensível: o script não pode imprimir corpos de erro.
             self.send(401, {"message": "Unauthorized", "leak": scenario.get("error_body_secret", "")})
             return False
         return True
+
+    def health(self):
+        bad = state["deployed_tag"] in scenario.get("bad_tags", [])
+        if bad:
+            action = scenario.get("bad_health", "500")
+        else:
+            pattern = scenario.get("health_pattern", ["200"])
+            action = pattern[state["health_calls"] % len(pattern)]
+            state["health_calls"] += 1
+        return action
+
+    def containers(self):
+        mode = scenario.get("containers", "ok")
+        if mode == "403":
+            return self.send(403, {"message": "forbidden"})
+        db = {"containerId": "db1", "name": f"{APP}-database-1", "state": "running",
+              "status": "Up 3 hours (healthy)"}
+        if mode == "missing":
+            return self.send(200, [db])
+        up = time.time() - state["container_started"]
+        state["container_polls"] += 1
+        bad = state["deployed_tag"] in scenario.get("bad_tags", [])
+        if state["container_polls"] <= scenario.get("starting_polls", 0):
+            health = "health: starting"
+        else:
+            health = "unhealthy" if bad else "healthy"
+        app = {"containerId": "app1", "name": f"{APP}-documenso-1", "state": "running",
+               "status": f"Up {uptime(up)} ({health})"}
+        return self.send(200, [db, app])
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -61,17 +135,34 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/_state":
                 return self.send(200, state)
             if url.path == "/api/health":
-                ok = state["deployed_tag"] not in scenario.get("bad_tags", [])
-                return self.send(200 if ok else 500, {"status": "ok" if ok else "error"})
+                action = self.health()
+        if url.path == "/api/health":
+            if action == "drop":
+                return self.drop()
+            if action == "sleep":
+                time.sleep(2)
+                action = "200"
+            return self.send(int(action), {"status": "ok" if action == "200" else "error"})
+        with lock:
             state["requests"].append(["GET", url.path])
+            action = self.fault("GET", url.path)
+            if action == "drop":
+                return self.drop()
+            if action == "502":
+                return self.send(502, {"message": "bad gateway"})
             if not self.authed():
                 return
+            if url.path == "/api/docker.getContainersByAppNameMatch":
+                if q.get("appName") != [APP] or q.get("appType") != ["docker-compose"]:
+                    return self.send(200, [])
+                return self.containers()
             if q.get("composeId") != [scenario["compose_id"]]:
                 return self.send(404, {"message": "not found"})
             if url.path == "/api/compose.one":
                 return self.send(200, {
                     "composeId": scenario["compose_id"],
                     "name": "assinaturas",
+                    "appName": scenario.get("response_app_name", APP),
                     "composeStatus": "done",
                     "env": state["env"],
                     "composeFile": "services: {}",
@@ -85,6 +176,9 @@ class Handler(BaseHTTPRequestHandler):
                     if n > scenario.get("running_polls", 1):
                         d["status"] = d["final"]
                         if d["final"] == "done":
+                            if not scenario.get("not_recreated"):
+                                state["container_started"] = time.time()
+                                state["container_polls"] = 0
                             state["deployed_tag"] = d["tag"]
                 visible = [
                     {k: d[k] for k in ("deploymentId", "status", "createdAt", "title")}
@@ -99,6 +193,11 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         with lock:
             state["requests"].append(["POST", url.path])
+            action = self.fault("POST", url.path)
+            if action == "drop":
+                return self.drop()
+            if action == "502":
+                return self.send(502, {"message": "bad gateway"})
             if not self.authed():
                 return
             try:
@@ -112,8 +211,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"message": "unexpected fields"})
                 state["env"] = body["env"]
                 state["updates"].append(env_tag(body["env"]))
-                return self.send(200, {"composeId": scenario["compose_id"]})
-            if url.path == "/api/compose.deploy":
+                result = {"composeId": scenario["compose_id"]}
+            elif url.path == "/api/compose.deploy":
                 if set(body) != {"composeId"}:
                     return self.send(400, {"message": "unexpected fields"})
                 results = scenario.get("deploy_results", [])
@@ -128,8 +227,14 @@ class Handler(BaseHTTPRequestHandler):
                     "final": final,
                     "tag": env_tag(state["env"]),
                 })
-                return self.send(200, True)
-            return self.send(404, {"message": "no route"})
+                result = True
+            else:
+                return self.send(404, {"message": "no route"})
+            if action == "apply_then_drop":
+                return self.drop()
+            if action == "apply_then_502":
+                return self.send(502, {"message": "bad gateway"})
+            return self.send(200, result)
 
 
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
