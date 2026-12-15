@@ -110,8 +110,9 @@ jobs:
     #   ida: leitura 4,4 + troca da tag 13 + 3 × (lista 4,4 + POST 0,5 + espera do registro 5
     #        + prazo 15 + leitura 4,4) + esperas 1 + saúde 12 ≈ 118 min
     #   volta: troca 13 + deploy 88 + saúde 12 ≈ 113 min      total ≈ 231 min
-    # O script recebe JOB_BUDGET (250 min): passado esse prazo, para de esperar e termina
-    # com result e tag relida. Os 20 min restantes cobrem a última releitura e a restauração.
+    # O script recebe JOB_BUDGET (240 min): passado esse prazo, para de esperar, não começa
+    # a volta e termina com result e tag relida. Os 30 min restantes cobrem o checkout, a
+    # última rodada de saúde e as releituras/restauração em andamento no limite.
     timeout-minutes: 270
     permissions:
       contents: read
@@ -132,7 +133,7 @@ jobs:
       EXPECTED_WEBAPP_URL: https://assinaturas.qwize.io
       HEALTH_URL: https://assinaturas.qwize.io/api/health
       TAG: ${{ needs.prepare.outputs.tag }}
-      JOB_BUDGET: 15000
+      JOB_BUDGET: 14400
     steps:
       # Histórico completo: o script compara as migrações entre a tag anterior e a nova.
       - name: Checkout

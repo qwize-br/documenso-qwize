@@ -646,6 +646,11 @@ rollback() {
   if [[ "$ROLLBACK_OK" != true ]]; then
     finish 1 unhealthy "$reason Rollback automático desligado ($ROLLBACK_WHY). IMAGE_TAG relida: ${READ_TAG:-desconhecida}. Para voltar, confira o backup e rode o workflow com a tag $prev."
   fi
+  # Sem prazo para a volta inteira, não começa: trocar a tag sem conseguir implantar
+  # deixaria o env e o contêiner divergentes.
+  if budget_over; then
+    finish 1 unhealthy "$reason Prazo total do job esgotado antes da volta; nada foi revertido. IMAGE_TAG relida: ${READ_TAG:-desconhecida}. Para voltar, rode o workflow com a tag $prev."
+  fi
   log "Voltando para $prev: $reason"
   set_tag "$prev" || rc=$?
   if ((rc != 0)); then
