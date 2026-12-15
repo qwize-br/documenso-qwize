@@ -629,6 +629,21 @@ choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTAT
 check "tentativa inválida recusada" test "$RC" = 1
 choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_AUTO=talvez REF_SHA="$MAINSHA"
 check "auto inválido recusado" test "$RC" = 1
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTATIVA=18446744073709551616 REF_SHA="$MAINSHA"
+check "B1: tentativa 2^64 recusada" test "$RC" = 1
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTATIVA=99 REF_SHA="$MAINSHA"
+check "B1: tentativa 99 recusada" test "$RC" = 1
+choose EVENT=workflow_dispatch INPUT_MODO=deploy REF_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "B2: manual com tag vazia vira auto=true" o "auto=true"
+check "B2: na ponta, implanta" o "skip=false"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TENTATIVA=2 INPUT_TAG="sha-$A" INPUT_AUTO=true REF_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "B2: redisparo dele com a main andada pula" o "skip=true"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy REF_SHA="$(git -C "$REPO" rev-parse "$A")" TIP_SHA="$MAINSHA"
+check "B2: tag vazia de uma ref que já não é a ponta pula" o "skip=true"
+choose EVENT=workflow_dispatch INPUT_MODO=ensaio REF_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "B2: ensaio com tag vazia segue auto=false" o "auto=false"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" REF_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "B2: manual com tag explícita segue auto=false" o "auto=false"
 
 TENT="$HERE/../tentativas.sh"
 FAKE_GH="$TMP/fake-gh"
@@ -640,6 +655,8 @@ tent() { # tent VAR=valor... -- argumentos
   shift
   RC=0
   rm -f "$TMP/output" "$TMP/summary" "$TMP/gh-calls"
+  # O dokploy-deploy.sh grava result no mesmo GITHUB_OUTPUT do passo.
+  [[ -n "${PRE_RESULT:-}" ]] && printf 'previous_tag=sha-0ld0001\nresult=%s\n' "$PRE_RESULT" >"$TMP/output"
   OUT="$(env -i PATH="$PATH" GITHUB_OUTPUT="$TMP/output" GITHUB_STEP_SUMMARY="$TMP/summary" GH="$FAKE_GH" \
     REPO=qwize-br/documenso-qwize "${vars[@]}" bash "$TENT" "$@" 2>&1)" || RC=$?
 }
@@ -654,6 +671,7 @@ check "resumo mostra a tentativa" sum_has "Tentativa 1 de 4"
 tent ATTEMPT=2 MODE=deploy TAG=sha-abc1234 -- resultado 1
 check "falha comum passa adiante (rc 1)" test "$RC" = 1
 check "falha comum não redispara" o "sem_contato=false"
+PRE_RESULT=sem-contato
 tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 -- resultado 3
 check "sem contato antes da última: verde" test "$RC" = 0
 check "sem contato: sem_contato=true" o "sem_contato=true"
@@ -664,6 +682,19 @@ check "última sem contato: vermelho" test "$RC" = 1
 check "última: não redispara" o "sem_contato=false"
 check "última: orientação" out_has "Sem contato com o painel do Dokploy em 4 tentativas"
 check "última: resumo" sum_has "Nada foi alterado"
+PRE_RESULT=failed
+tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 -- resultado 3
+check "B3: código 3 com outro result não redispara" o "sem_contato=false"
+check "B3: segue como falha (rc 3)" test "$RC" = 3
+check "B3: explica" out_has "sem result=sem-contato"
+PRE_RESULT=
+tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 -- resultado 3
+check "B3: código 3 sem result não redispara" o "sem_contato=false"
+check "B3: sem result, rc 3" test "$RC" = 3
+tent ATTEMPT=18446744073709551616 MODE=deploy TAG=sha-abc1234 -- resultado 0
+check "B1: tentativa gigante recusada no resultado" test "$RC" = 1
+tent ATTEMPT=18446744073709551616 MODE=deploy TAG=sha-abc1234 AUTO=true -- redisparar
+check "B1: tentativa gigante não redispara" gh_not_called
 tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 AUTO=true -- redisparar
 check "redispara: rc 0" test "$RC" = 0
 check "redispara com a próxima tentativa e os mesmos dados" grep -qxF \

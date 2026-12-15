@@ -29,7 +29,8 @@ output() { [[ -n "${GITHUB_OUTPUT:-}" ]] && printf '%s=%s\n' "$1" "$2" >>"$GITHU
 fail() { annotate error "$*"; exit 1; }
 
 check_attempt() {
-  if [[ ! "${ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]] || ((ATTEMPT > MAX_ATTEMPTS)); then
+  # No máximo dois dígitos: números gigantes estouram a aritmética do bash.
+  if [[ ! "${ATTEMPT:-}" =~ ^[1-9][0-9]?$ ]] || ((ATTEMPT > MAX_ATTEMPTS)); then
     fail "Tentativa inválida: ${ATTEMPT:-vazia} (de 1 a $MAX_ATTEMPTS)."
   fi
 }
@@ -42,6 +43,13 @@ cmd_resultado() {
   summary "**Tentativa $ATTEMPT de $MAX_ATTEMPTS** (run novo a cada falta de contato com o painel)."
   if ((rc != EXIT_NO_CONTACT)); then
     output sem_contato false
+    exit "$rc"
+  fi
+  # Código 3 só vale como sem contato se o dokploy-deploy.sh gravou result=sem-contato
+  # neste mesmo passo; qualquer outro 3 é falha comum e nunca redispara.
+  if [[ -z "${GITHUB_OUTPUT:-}" ]] || [[ "$(grep -E '^result=' "$GITHUB_OUTPUT" 2>/dev/null | tail -1)" != result=sem-contato ]]; then
+    output sem_contato false
+    annotate error "O passo saiu com código 3 sem result=sem-contato; tratado como falha comum, sem redisparo."
     exit "$rc"
   fi
   if ((ATTEMPT < MAX_ATTEMPTS)); then

@@ -28,7 +28,8 @@ notice() {
 
 skip=false
 attempt="${INPUT_TENTATIVA:-1}"
-if [[ ! "$attempt" =~ ^[1-9][0-9]*$ ]] || ((attempt > MAX_ATTEMPTS)); then
+# No máximo dois dígitos: números gigantes estouram a aritmética do bash.
+if [[ ! "$attempt" =~ ^[1-9][0-9]?$ ]] || ((attempt > MAX_ATTEMPTS)); then
   fail "Tentativa inválida: use um número de 1 a $MAX_ATTEMPTS."
 fi
 
@@ -51,10 +52,22 @@ case "${EVENT:-}" in
     if [[ -z "$tag" ]]; then
       [[ "${REF_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || fail "github.sha inválido."
       tag="sha-${REF_SHA:0:7}"
+      # Tag vazia = "a ponta atual": o deploy (e o redisparo dele) só vale enquanto o
+      # commit ainda for a ponta, como no automático.
+      [[ "$mode" == deploy ]] && auto=true
     fi
     if [[ "$tag" =~ ^sha-([0-9a-f]{7})$ ]]; then
-      commit="$(git rev-parse --verify -q "${BASH_REMATCH[1]}^{commit}" 2>/dev/null)" ||
-        fail "O commit ${BASH_REMATCH[1]} não existe no repositório (ou o prefixo é ambíguo)."
+      prefix="${BASH_REMATCH[1]}"
+      if ! commit="$(git rev-parse --verify -q "$prefix^{commit}" 2>/dev/null)"; then
+        matches=0
+        while IFS= read -r obj; do
+          [[ "$(git cat-file -t "$obj" 2>/dev/null)" == commit ]] && matches=$((matches + 1))
+        done < <(git rev-parse --disambiguate="$prefix" 2>/dev/null || true)
+        if ((matches > 1)); then
+          fail "O prefixo $prefix é ambíguo: $matches commits começam com ele. Implante pela tag qwize-v* desse commit ou crie uma."
+        fi
+        fail "O commit $prefix não existe no repositório."
+      fi
     elif [[ "$tag" =~ ^qwize-v[0-9A-Za-z._-]+$ ]]; then
       commit="$(git rev-parse --verify -q "refs/tags/$tag^{commit}" 2>/dev/null)" ||
         fail "A tag git $tag não existe."
