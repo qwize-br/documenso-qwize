@@ -32,7 +32,8 @@ jobs:
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Pior caso: 3 tentativas + saúde + volta com 3 tentativas + saúde.
+    timeout-minutes: 150
     permissions:
       contents: read
       packages: read
