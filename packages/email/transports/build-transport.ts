@@ -1,9 +1,9 @@
 import type { TEmailTransportConfig } from '@documenso/lib/server-only/email/email-transport-config';
-import { ResendTransport } from '@documenso/nodemailer-resend';
 import type { Transporter } from 'nodemailer';
 import { createTransport } from 'nodemailer';
 
 import { MailChannelsTransport } from './mailchannels';
+import { createResendTransportWithRetry } from './resend-with-retry';
 
 export const buildTransport = (config: TEmailTransportConfig): Transporter => {
   switch (config.type) {
@@ -17,7 +17,7 @@ export const buildTransport = (config: TEmailTransportConfig): Transporter => {
 
     case 'RESEND':
       return createTransport(
-        ResendTransport.makeTransport({
+        createResendTransportWithRetry({
           apiKey: config.apiKey,
         }),
       );
