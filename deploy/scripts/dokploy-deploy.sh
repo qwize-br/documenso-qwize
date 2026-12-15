@@ -29,7 +29,11 @@
 #   JOB_BUDGET (0 = sem limite)  segundos que o script pode usar; passado o prazo, para de
 #                                esperar e termina com result=unknown/timeout e a tag relida
 #
-# Saída: 0 sucesso; 1 falhou (ver mensagem e result no GITHUB_OUTPUT); 2 uso ou configuração inválidos.
+#   PROBE_TRIES (3) PROBE_DELAY (2) PROBE_CONNECT_TIMEOUT (5) PROBE_MAX_TIME (10)
+#                             sondagem do painel antes de qualquer chamada
+#
+# Saída: 0 sucesso; 1 falhou (ver mensagem e result no GITHUB_OUTPUT); 2 uso ou configuração
+# inválidos; 3 sem contato com o painel a partir deste runner (nada foi alterado).
 
 set -Eeuo pipefail
 umask 077
@@ -63,6 +67,11 @@ HEALTH_PROBE_DELAY="${HEALTH_PROBE_DELAY:-2}"
 HEALTH_CONNECT_TIMEOUT="${HEALTH_CONNECT_TIMEOUT:-5}"
 HEALTH_MAX_TIME="${HEALTH_MAX_TIME:-15}"
 JOB_BUDGET="${JOB_BUDGET:-0}"
+PROBE_TRIES="${PROBE_TRIES:-3}"
+PROBE_DELAY="${PROBE_DELAY:-2}"
+PROBE_CONNECT_TIMEOUT="${PROBE_CONNECT_TIMEOUT:-5}"
+PROBE_MAX_TIME="${PROBE_MAX_TIME:-10}"
+EXIT_NO_CONTACT=3
 
 TAG_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
 IMAGE_TAG_LINE_RE='^[[:space:]]*(export[[:space:]]+)?IMAGE_TAG[[:space:]]*='
@@ -112,7 +121,8 @@ finish() {
   output result "$result"
   summary "| Resultado | $result |"
   summary "| Detalhe | ${message//|/\\|} |"
-  if ((code == 0)); then log "$message"; else err "$message"; fi
+  # Sem contato vira aviso aqui: quem decide se é erro (última tentativa) é o workflow.
+  if ((code == 0)); then log "$message"; elif ((code == EXIT_NO_CONTACT)); then warn "$message"; else err "$message"; fi
   exit "$code"
 }
 
@@ -137,6 +147,26 @@ require_config() {
   API="${DOKPLOY_URL%/}/api"
   # A chave vai num arquivo de cabeçalho para não aparecer na linha de comando.
   printf 'x-api-key: %s\n' "$DOKPLOY_API_KEY" >"$WORKDIR/auth-header"
+}
+
+# Sondagem antes de qualquer outra chamada. Alguns runners do GitHub não alcançam o
+# painel de jeito nenhum (tudo ou nada por runner), e repetir no mesmo runner não
+# adianta. Qualquer resposta HTTP, inclusive 401 ou 404, prova que há contato; sem
+# nenhuma, termina com result=sem-contato e código próprio, sem ter alterado nada.
+# Vai sem a chave: só interessa se a conexão abre.
+require_contact() {
+  local i code
+  for ((i = 1; i <= PROBE_TRIES; i++)); do
+    code="$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout "$PROBE_CONNECT_TIMEOUT" \
+      --max-time "$PROBE_MAX_TIME" "$API/" 2>/dev/null)" || true
+    if [[ "$code" =~ ^[1-9][0-9][0-9]$ ]]; then
+      log "Painel alcançável a partir deste runner (sondagem: HTTP $code)."
+      return 0
+    fi
+    log "Sondagem $i de $PROBE_TRIES: sem resposta do painel."
+    ((i < PROBE_TRIES)) && sleep "$PROBE_DELAY"
+  done
+  finish "$EXIT_NO_CONTACT" sem-contato "Sem contato com o painel do Dokploy a partir deste runner: nenhuma resposta HTTP em $PROBE_TRIES sondagens. Nada foi alterado."
 }
 
 # Uma chamada. Define HTTP_CODE (000 = sem resposta) e grava o corpo em resp.json.
@@ -672,6 +702,7 @@ rollback() {
 cmd_status() {
   local tag code deploys
   require_config
+  require_contact
   compose_one || finish 1 failed "Não consegui ler o compose."
   if ! validate_compose; then
     finish 2 invalid-config "O compose não passou na validação; o deploy recusaria este compose."
@@ -708,6 +739,7 @@ cmd_status() {
 cmd_deploy() {
   local tag="$1" prev rc=0 why
   require_config
+  require_contact
   compose_one || finish 1 failed "Não consegui ler o compose; nada foi alterado."
   validate_compose || finish 2 invalid-config "O compose não passou na validação; nada foi alterado."
   prev="$(current_tag)"
