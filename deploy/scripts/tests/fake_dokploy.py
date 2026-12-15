@@ -23,6 +23,7 @@ Campos do cenário:
   appear_delay     segundos entre o compose.deploy e o registro do deployment
                    (fila do worker do Dokploy); o compose fica em "running" na fila
                    só se queued_running for true
+  unreachable      nenhuma requisição recebe resposta (runner sem rota até o painel)
   faults           [{method, path, nth: [1, 2] ou "all", action}] com action:
                    "drop", "502" (sem aplicar) ou "apply_then_drop", "apply_then_502"
 GET /_state devolve o estado para os testes.
@@ -174,6 +175,9 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             if url.path == "/_state":
                 return self.send(200, state)
+            if scenario.get("unreachable"):
+                state["requests"].append(["GET", url.path])
+                return self.drop()
             if url.path == "/api/health":
                 action = self.health()
         if url.path == "/api/health":
@@ -236,6 +240,8 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length)
         with lock:
             state["requests"].append(["POST", url.path])
+            if scenario.get("unreachable"):
+                return self.drop()
             action = self.fault("POST", url.path)
             if action == "drop":
                 return self.drop()

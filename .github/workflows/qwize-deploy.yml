@@ -20,6 +20,14 @@ on:
         description: 'sha-<7 hex> de um commit da qwize/main ou qwize-v*. Vazio = sha-<7> da qwize/main'
         type: string
         required: false
+      tentativa:
+        description: 'Número da tentativa (o próprio workflow redispara quando o runner não alcança o painel)'
+        type: string
+        default: '1'
+      auto:
+        description: 'true = redisparo de um deploy automático: só implanta se o commit ainda for a ponta da qwize/main'
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -47,6 +55,9 @@ jobs:
       tag: ${{ steps.choose.outputs.tag }}
       mode: ${{ steps.choose.outputs.mode }}
       skip: ${{ steps.choose.outputs.skip }}
+      commit: ${{ steps.choose.outputs.commit }}
+      attempt: ${{ steps.choose.outputs.attempt }}
+      auto: ${{ steps.choose.outputs.auto }}
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -70,6 +81,8 @@ jobs:
           REF_SHA: ${{ github.sha }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_MODO: ${{ inputs.modo }}
+          INPUT_TENTATIVA: ${{ inputs.tentativa }}
+          INPUT_AUTO: ${{ inputs.auto }}
         run: deploy/scripts/choose-tag.sh
 
       - name: Log in to GHCR
@@ -125,6 +138,8 @@ jobs:
     concurrency:
       group: ${{ needs.prepare.outputs.mode == 'ensaio' && format('qwize-deploy-ensaio-{0}', github.run_id) || 'qwize-deploy-production' }}
       cancel-in-progress: false
+    outputs:
+      sem_contato: ${{ steps.ensaio.outputs.sem_contato || steps.deploy.outputs.sem_contato }}
     # Os segredos entram só no env dos passos que chamam o Dokploy.
     env:
       DOKPLOY_COMPOSE_ID: ${{ vars.DOKPLOY_COMPOSE_ID }}
@@ -133,6 +148,8 @@ jobs:
       EXPECTED_WEBAPP_URL: https://assinaturas.qwize.io
       HEALTH_URL: https://assinaturas.qwize.io/api/health
       TAG: ${{ needs.prepare.outputs.tag }}
+      MODE: ${{ needs.prepare.outputs.mode }}
+      ATTEMPT: ${{ needs.prepare.outputs.attempt }}
       JOB_BUDGET: 14400
     steps:
       # Histórico completo: o script compara as migrações entre a tag anterior e a nova.
@@ -142,17 +159,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Enquanto esperava na fila, pode ter entrado um commit mais novo.
+      # Deploy automático (ou redisparo dele): enquanto esperava na fila, pode ter
+      # entrado um commit mais novo.
       - name: Conferir a ponta de novo
         id: recheck
-        if: github.event_name == 'workflow_run'
+        if: needs.prepare.outputs.auto == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
         run: |
           tip="$(gh api "repos/$REPO/commits/qwize/main" --jq .sha)"
-          if [[ "$tip" != "$RUN_SHA" ]]; then
+          if [[ "$tip" != "$COMMIT" ]]; then
             echo "::notice::Entrou um commit mais novo na qwize/main ($tip) enquanto este deploy esperava; ele faz o deploy."
             echo "skip=true" >>"$GITHUB_OUTPUT"
           else
@@ -194,19 +212,58 @@ jobs:
             exit 1
           fi
 
+      # Código 3 = o runner não alcança o painel (nada foi alterado): antes da última
+      # tentativa vira aviso e o job redisparar abre um run novo, em outro runner.
       - name: Ensaio (só leitura)
+        id: ensaio
         if: steps.config.outputs.ready == 'true' && needs.prepare.outputs.mode == 'ensaio'
         env:
           DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
           TARGET_TAG: ${{ needs.prepare.outputs.tag }}
-        run: deploy/scripts/dokploy-deploy.sh status
+        run: |
+          rc=0
+          deploy/scripts/dokploy-deploy.sh status || rc=$?
+          deploy/scripts/tentativas.sh resultado "$rc"
 
       - name: Deploy
+        id: deploy
         if: >-
           steps.config.outputs.ready == 'true' &&
           needs.prepare.outputs.mode == 'deploy' && steps.recheck.outputs.skip != 'true'
         env:
           DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
-        run: deploy/scripts/dokploy-deploy.sh deploy "$TAG"
+        run: |
+          rc=0
+          deploy/scripts/dokploy-deploy.sh deploy "$TAG" || rc=$?
+          deploy/scripts/tentativas.sh resultado "$rc"
+
+  # O runner do deploy não alcançou o painel: dispara o mesmo workflow de novo, com a
+  # mesma tag e o mesmo modo. workflow_dispatch feito com o GITHUB_TOKEN cria um run
+  # novo, que cai em outro runner. O run novo passa de novo pelo prepare (com auto=true,
+  # pula se a qwize/main já andou) e pela fila.
+  redisparar:
+    name: Redisparar em outro runner
+    needs: [prepare, deploy]
+    if: needs.deploy.outputs.sem_contato == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Disparar a próxima tentativa
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          MODE: ${{ needs.prepare.outputs.mode }}
+          ATTEMPT: ${{ needs.prepare.outputs.attempt }}
+          AUTO: ${{ needs.prepare.outputs.auto }}
+        run: deploy/scripts/tentativas.sh redisparar

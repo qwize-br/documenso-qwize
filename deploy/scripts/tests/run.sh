@@ -83,6 +83,7 @@ run_script() { # roda o script; guarda saída em $OUT, código em $RC e estado e
     HEALTH_CONTAINER_OK=2 HEALTH_CONTAINER_FAIL=2 HEALTH_HTTP_CONFIRM=1 \
     HEALTH_OK_CHECKS=3 HEALTH_FAIL_CHECKS=3 \
     HEALTH_PROBE_TRIES=2 HEALTH_PROBE_DELAY=0 HEALTH_CONNECT_TIMEOUT=1 HEALTH_MAX_TIME=1 \
+    PROBE_DELAY=0 PROBE_CONNECT_TIMEOUT=1 PROBE_MAX_TIME=2 \
     GITHUB_STEP_SUMMARY="$TMP/summary" GITHUB_OUTPUT="$TMP/output" \
     "${X[@]}" bash "$SCRIPT" "$@" 2>&1)" || RC=$?
   X=()
@@ -454,6 +455,33 @@ SECRETS+=("tok-FAKE-export-333")
 check "sem segredos" no_secrets
 stop_server
 
+t "46. sem contato com o painel: para na sondagem, sem nenhuma outra chamada"
+start_server '{"unreachable": true}'
+run_script deploy sha-new0046; show
+check "rc 3" test "$RC" = 3
+check "result=sem-contato" result_is sem-contato
+check "só as 3 sondagens" test "$(st '.requests | length')" = 3
+check "todas em /api/" test "$(st '[.requests[] | select(. != ["GET", "/api/"])] | length')" = 0
+check "diz que nada mudou" out_has "Nada foi alterado"
+check "aviso, não erro" out_lacks "ERRO:"
+run_script status
+check "ensaio também: rc 3" test "$RC" = 3
+check "ensaio: só sondagens" test "$(st '.requests | length')" = 6
+stop_server
+
+t "47. sondagem: quedas passageiras e 401 contam como contato"
+start_server '{"faults": [{"method": "GET", "path": "/api/", "nth": [1, 2], "action": "drop"}]}'
+run_script deploy sha-new0047; show
+check "rc 0" test "$RC" = 0
+check "401 é contato" out_has "sondagem: HTTP 401"
+check "3 sondagens" test "$(st '[.requests[] | select(. == ["GET", "/api/"])] | length')" = 3
+stop_server
+start_server '{}'
+X=(DOKPLOY_API_KEY=wrong-key); run_script deploy sha-new0047
+check "chave errada não é sem-contato (rc 1)" test "$RC" = 1
+check "chave errada: result=failed" result_is failed
+stop_server
+
 # ---------------------------------------------------------------- T3: env inesperado
 t "29. T3: duas linhas IMAGE_TAG"
 start_server '{}' "$BASE_ENV"$'IMAGE_TAG=sha-other01\n'
@@ -582,6 +610,107 @@ choose EVENT=workflow_dispatch INPUT_MODO=talvez REF_SHA="$MAINSHA"
 check "modo inválido recusado" test "$RC" = 1
 choose EVENT=push
 check "evento desconhecido recusado" test "$RC" = 1
+
+t "48. choose-tag: tentativa e guarda da ponta no redisparo automático"
+choose EVENT=workflow_run RUN_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "workflow_run: auto=true" o "auto=true"
+check "workflow_run: tentativa 1" o "attempt=1"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-${MAINSHA:0:7}" INPUT_TENTATIVA=2 INPUT_AUTO=true TIP_SHA="$MAINSHA" REF_SHA="$MAINSHA"
+check "redisparo automático na ponta: implanta" o "skip=false"
+check "redisparo: tentativa 2" o "attempt=2"
+check "redisparo: auto segue true" o "auto=true"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTATIVA=3 INPUT_AUTO=true TIP_SHA="$MAINSHA" REF_SHA="$MAINSHA"
+check "redisparo automático com a main andada: pula" o "skip=true"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTATIVA=3 INPUT_AUTO=false TIP_SHA="$MAINSHA" REF_SHA="$MAINSHA"
+check "manual com tag explícita mais velha: implanta" o "skip=false"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTATIVA=5 REF_SHA="$MAINSHA"
+check "tentativa acima do limite recusada" test "$RC" = 1
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTATIVA=x REF_SHA="$MAINSHA"
+check "tentativa inválida recusada" test "$RC" = 1
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_AUTO=talvez REF_SHA="$MAINSHA"
+check "auto inválido recusado" test "$RC" = 1
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTATIVA=18446744073709551616 REF_SHA="$MAINSHA"
+check "B1: tentativa 2^64 recusada" test "$RC" = 1
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" INPUT_TENTATIVA=99 REF_SHA="$MAINSHA"
+check "B1: tentativa 99 recusada" test "$RC" = 1
+choose EVENT=workflow_dispatch INPUT_MODO=deploy REF_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "B2: manual com tag vazia vira auto=true" o "auto=true"
+check "B2: na ponta, implanta" o "skip=false"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TENTATIVA=2 INPUT_TAG="sha-$A" INPUT_AUTO=true REF_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "B2: redisparo dele com a main andada pula" o "skip=true"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy REF_SHA="$(git -C "$REPO" rev-parse "$A")" TIP_SHA="$MAINSHA"
+check "B2: tag vazia de uma ref que já não é a ponta pula" o "skip=true"
+choose EVENT=workflow_dispatch INPUT_MODO=ensaio REF_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "B2: ensaio com tag vazia segue auto=false" o "auto=false"
+choose EVENT=workflow_dispatch INPUT_MODO=deploy INPUT_TAG="sha-$A" REF_SHA="$MAINSHA" TIP_SHA="$MAINSHA"
+check "B2: manual com tag explícita segue auto=false" o "auto=false"
+
+TENT="$HERE/../tentativas.sh"
+FAKE_GH="$TMP/fake-gh"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s"\n' "$TMP/gh-calls" >"$FAKE_GH"
+chmod +x "$FAKE_GH"
+tent() { # tent VAR=valor... -- argumentos
+  local vars=()
+  while [[ "$1" != -- ]]; do vars+=("$1"); shift; done
+  shift
+  RC=0
+  rm -f "$TMP/output" "$TMP/summary" "$TMP/gh-calls"
+  # O dokploy-deploy.sh grava result no mesmo GITHUB_OUTPUT do passo.
+  [[ -n "${PRE_RESULT:-}" ]] && printf 'previous_tag=sha-0ld0001\nresult=%s\n' "$PRE_RESULT" >"$TMP/output"
+  OUT="$(env -i PATH="$PATH" GITHUB_OUTPUT="$TMP/output" GITHUB_STEP_SUMMARY="$TMP/summary" GH="$FAKE_GH" \
+    REPO=qwize-br/documenso-qwize "${vars[@]}" bash "$TENT" "$@" 2>&1)" || RC=$?
+}
+sum_has() { grep -qF -- "$1" "$TMP/summary"; }
+gh_not_called() { [[ ! -s "$TMP/gh-calls" ]]; }
+
+t "49. tentativas.sh: resultado e redisparo"
+tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 -- resultado 0
+check "sucesso passa adiante" test "$RC" = 0
+check "sucesso: sem_contato=false" o "sem_contato=false"
+check "resumo mostra a tentativa" sum_has "Tentativa 1 de 4"
+tent ATTEMPT=2 MODE=deploy TAG=sha-abc1234 -- resultado 1
+check "falha comum passa adiante (rc 1)" test "$RC" = 1
+check "falha comum não redispara" o "sem_contato=false"
+PRE_RESULT=sem-contato
+tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 -- resultado 3
+check "sem contato antes da última: verde" test "$RC" = 0
+check "sem contato: sem_contato=true" o "sem_contato=true"
+check "sem contato: aviso" out_has "WARNING:"
+check "resumo anuncia a próxima" sum_has "A tentativa 2 vai rodar num run novo"
+tent ATTEMPT=4 MODE=deploy TAG=sha-abc1234 -- resultado 3
+check "última sem contato: vermelho" test "$RC" = 1
+check "última: não redispara" o "sem_contato=false"
+check "última: orientação" out_has "Sem contato com o painel do Dokploy em 4 tentativas"
+check "última: resumo" sum_has "Nada foi alterado"
+PRE_RESULT=failed
+tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 -- resultado 3
+check "B3: código 3 com outro result não redispara" o "sem_contato=false"
+check "B3: segue como falha (rc 3)" test "$RC" = 3
+check "B3: explica" out_has "sem result=sem-contato"
+PRE_RESULT=
+tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 -- resultado 3
+check "B3: código 3 sem result não redispara" o "sem_contato=false"
+check "B3: sem result, rc 3" test "$RC" = 3
+tent ATTEMPT=18446744073709551616 MODE=deploy TAG=sha-abc1234 -- resultado 0
+check "B1: tentativa gigante recusada no resultado" test "$RC" = 1
+tent ATTEMPT=18446744073709551616 MODE=deploy TAG=sha-abc1234 AUTO=true -- redisparar
+check "B1: tentativa gigante não redispara" gh_not_called
+tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 AUTO=true -- redisparar
+check "redispara: rc 0" test "$RC" = 0
+check "redispara com a próxima tentativa e os mesmos dados" grep -qxF \
+  "workflow run qwize-deploy.yml -R qwize-br/documenso-qwize --ref qwize/main -f modo=deploy -f tag=sha-abc1234 -f tentativa=2 -f auto=true" "$TMP/gh-calls"
+tent ATTEMPT=3 MODE=ensaio TAG=qwize-v2.23.0-2 AUTO=false -- redisparar
+check "redispara ensaio manual" grep -qF -- "-f modo=ensaio -f tag=qwize-v2.23.0-2 -f tentativa=4 -f auto=false" "$TMP/gh-calls"
+tent ATTEMPT=4 MODE=deploy TAG=sha-abc1234 AUTO=true -- redisparar
+check "não passa do limite" test "$RC" = 1
+check "não chamou o gh no limite" gh_not_called
+tent ATTEMPT=1 MODE=deploy TAG=feature-x AUTO=true -- redisparar
+check "tag inválida não redispara" test "$RC" = 1
+check "tag inválida: gh não chamado" gh_not_called
+tent ATTEMPT=1 MODE=deploy TAG=sha-abc1234 AUTO=sim -- redisparar
+check "auto inválido não redispara" test "$RC" = 1
+tent ATTEMPT=0 MODE=deploy TAG=sha-abc1234 -- resultado 3
+check "tentativa 0 recusada" test "$RC" = 1
 
 printf '\n%d ok, %d falharam\n' "$PASS" "$FAIL"
 ((FAIL == 0))
