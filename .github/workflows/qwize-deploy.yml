@@ -1,0 +1,212 @@
+name: QWize deploy
+
+# Produção (assinaturas.qwize.io) no Dokploy. Roda sozinho quando o "QWize image"
+# termina com sucesso num push para qwize/main, e à mão para refazer, voltar uma
+# versão ou só ler o estado (ensaio). Ver README-QWIZE.md, seção "Deploy automático".
+
+on:
+  workflow_run:
+    workflows: ['QWize image']
+    types: [completed]
+    branches: ['qwize/main']
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'ensaio só lê o estado do compose; deploy troca IMAGE_TAG e implanta'
+        type: choice
+        options: [ensaio, deploy]
+        default: ensaio
+      tag:
+        description: 'sha-<7 hex> de um commit da qwize/main ou qwize-v*. Vazio = sha-<7> da qwize/main'
+        type: string
+        required: false
+
+permissions: {}
+
+env:
+  IMAGE_NAME: ghcr.io/qwize-br/documenso-qwize
+
+jobs:
+  # Decide a tag e se o deploy roda. Fica fora da fila e do Environment: um run que
+  # só vai pular não pode tirar da fila um deploy real.
+  prepare:
+    name: Escolher a versão
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qwize/main') ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'qwize/main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      tag: ${{ steps.choose.outputs.tag }}
+      mode: ${{ steps.choose.outputs.mode }}
+      skip: ${{ steps.choose.outputs.skip }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Ponta da qwize/main
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: echo "sha=$(gh api "repos/$REPO/commits/qwize/main" --jq .sha)" >>"$GITHUB_OUTPUT"
+
+      - name: Escolher a tag
+        id: choose
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          TIP_SHA: ${{ steps.tip.outputs.sha }}
+          REF_SHA: ${{ github.sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_MODO: ${{ inputs.modo }}
+        run: deploy/scripts/choose-tag.sh
+
+      - name: Log in to GHCR
+        if: steps.choose.outputs.skip == 'false'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Conferir a imagem e o commit dela
+        if: steps.choose.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.choose.outputs.tag }}
+          COMMIT: ${{ steps.choose.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if ! docker buildx imagetools inspect "$IMAGE_NAME:$TAG" --format '{{json .Image}}' >"$RUNNER_TEMP/image.json"; then
+            echo "::error::A imagem $IMAGE_NAME:$TAG não existe no GHCR. Confira a tag ou espere o workflow QWize image."
+            exit 1
+          fi
+          rev="$(jq -r '
+            if has("config") then .config.Labels["org.opencontainers.image.revision"] // empty
+            else [.[] | .config.Labels["org.opencontainers.image.revision"] // empty] | unique
+                 | if length == 1 then .[0] else empty end end' "$RUNNER_TEMP/image.json")"
+          if [[ "$rev" != "$COMMIT" ]]; then
+            echo "::error::A imagem $IMAGE_NAME:$TAG foi construída do commit ${rev:-desconhecido}, não de $COMMIT. Recusado."
+            exit 1
+          fi
+          echo "Imagem $IMAGE_NAME:$TAG construída de $COMMIT."
+
+  deploy:
+    name: Deploy de produção
+    needs: prepare
+    if: needs.prepare.outputs.skip == 'false'
+    runs-on: ubuntu-latest
+    # Pior caso com os padrões do script, cada leitura no limite (8 × 30 s + 7 × 3 s ≈ 4,4 min):
+    #   ida: leitura 4,4 + troca da tag 13 + 3 × (lista 4,4 + POST 0,5 + espera do registro 5
+    #        + prazo 15 + leitura 4,4) + esperas 1 + saúde 12 ≈ 118 min
+    #   volta: troca 13 + deploy 88 + saúde 12 ≈ 113 min      total ≈ 231 min
+    # O script recebe JOB_BUDGET (240 min): passado esse prazo, para de esperar, não começa
+    # a volta e termina com result e tag relida. Os 30 min restantes cobrem o checkout, a
+    # última rodada de saúde e as releituras/restauração em andamento no limite.
+    timeout-minutes: 270
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: https://assinaturas.qwize.io
+    # Fila única: um deploy por vez, sem cancelar o que está rodando. Se chegarem
+    # vários, o GitHub mantém só o mais novo na espera. O ensaio fica fora da fila
+    # para não tomar o lugar de um deploy pendente.
+    concurrency:
+      group: ${{ needs.prepare.outputs.mode == 'ensaio' && format('qwize-deploy-ensaio-{0}', github.run_id) || 'qwize-deploy-production' }}
+      cancel-in-progress: false
+    # Os segredos entram só no env dos passos que chamam o Dokploy.
+    env:
+      DOKPLOY_COMPOSE_ID: ${{ vars.DOKPLOY_COMPOSE_ID }}
+      DOKPLOY_COMPOSE_APPNAME: ${{ vars.DOKPLOY_COMPOSE_APPNAME }}
+      DOKPLOY_ENV_MIN_KEYS: ${{ vars.DOKPLOY_ENV_MIN_KEYS }}
+      EXPECTED_WEBAPP_URL: https://assinaturas.qwize.io
+      HEALTH_URL: https://assinaturas.qwize.io/api/health
+      TAG: ${{ needs.prepare.outputs.tag }}
+      JOB_BUDGET: 14400
+    steps:
+      # Histórico completo: o script compara as migrações entre a tag anterior e a nova.
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Enquanto esperava na fila, pode ter entrado um commit mais novo.
+      - name: Conferir a ponta de novo
+        id: recheck
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          tip="$(gh api "repos/$REPO/commits/qwize/main" --jq .sha)"
+          if [[ "$tip" != "$RUN_SHA" ]]; then
+            echo "::notice::Entrou um commit mais novo na qwize/main ($tip) enquanto este deploy esperava; ele faz o deploy."
+            echo "skip=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      # Logo depois do merge o Environment ainda não tem segredos nem variáveis: o job
+      # termina verde, com aviso, sem chamar o Dokploy. Configuração pela metade é erro.
+      - name: Conferir a configuração do Environment
+        id: config
+        env:
+          HAS_DOKPLOY_URL: ${{ secrets.DOKPLOY_URL != '' }}
+          HAS_DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY != '' }}
+          HAS_DOKPLOY_COMPOSE_ID: ${{ vars.DOKPLOY_COMPOSE_ID != '' }}
+          HAS_DOKPLOY_COMPOSE_APPNAME: ${{ vars.DOKPLOY_COMPOSE_APPNAME != '' }}
+          HAS_DOKPLOY_ENV_MIN_KEYS: ${{ vars.DOKPLOY_ENV_MIN_KEYS != '' }}
+        run: |
+          missing=()
+          for name in DOKPLOY_URL DOKPLOY_API_KEY DOKPLOY_COMPOSE_ID DOKPLOY_COMPOSE_APPNAME DOKPLOY_ENV_MIN_KEYS; do
+            var="HAS_$name"
+            [[ "${!var}" == true ]] || missing+=("$name")
+          done
+          if ((${#missing[@]} == 0)); then
+            echo "ready=true" >>"$GITHUB_OUTPUT"
+          elif ((${#missing[@]} == 5)); then
+            echo "ready=false" >>"$GITHUB_OUTPUT"
+            echo "::warning::Environment production sem configuração: nada foi enviado ao Dokploy. Cadastre os secrets e variables (README-QWIZE.md, Deploy automático) e rode um ensaio."
+            {
+              echo "### Deploy não executado: falta configurar o Environment production"
+              echo ""
+              echo "Nada foi enviado ao Dokploy. Cadastre em Settings → Environments → production:"
+              echo "- Secrets: \`DOKPLOY_URL\`, \`DOKPLOY_API_KEY\`"
+              echo "- Variables: \`DOKPLOY_COMPOSE_ID\`, \`DOKPLOY_COMPOSE_APPNAME\`, \`DOKPLOY_ENV_MIN_KEYS\`"
+              echo ""
+              echo "Depois rode o QWize deploy à mão em \`modo: ensaio\` e, se estiver tudo certo, em \`modo: deploy\`."
+            } >>"$GITHUB_STEP_SUMMARY"
+          else
+            echo "::error::Environment production com configuração incompleta; falta: ${missing[*]}. Nada foi enviado ao Dokploy."
+            exit 1
+          fi
+
+      - name: Ensaio (só leitura)
+        if: steps.config.outputs.ready == 'true' && needs.prepare.outputs.mode == 'ensaio'
+        env:
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          TARGET_TAG: ${{ needs.prepare.outputs.tag }}
+        run: deploy/scripts/dokploy-deploy.sh status
+
+      - name: Deploy
+        if: >-
+          steps.config.outputs.ready == 'true' &&
+          needs.prepare.outputs.mode == 'deploy' && steps.recheck.outputs.skip != 'true'
+        env:
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+        run: deploy/scripts/dokploy-deploy.sh deploy "$TAG"
