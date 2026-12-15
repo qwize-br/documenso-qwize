@@ -55,12 +55,12 @@ jobs:
       # O action.yml do node-install (upstream) não tem description; ignorado para não mexer no upstream.
       - name: actionlint
         run: >-
-          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7@sha256:887a259a5a534f3c4f36cb02dca341673c6089431057242cdc931e9f133147e9 -color
           -ignore 'description is required in metadata of "Setup node" action'
           .github/workflows/qwize-check.yml .github/workflows/qwize-deploy.yml .github/workflows/qwize-image.yml
 
       - name: shellcheck
-        run: shellcheck -x deploy/scripts/dokploy-deploy.sh deploy/scripts/tests/run.sh
+        run: shellcheck -x deploy/scripts/dokploy-deploy.sh deploy/scripts/choose-tag.sh deploy/scripts/tests/run.sh
 
-      - name: Testes contra o Dokploy falso
+      - name: Testes contra o Dokploy falso e da escolha da tag
         run: bash deploy/scripts/tests/run.sh
