@@ -14,7 +14,15 @@ Campos do cenário:
   bad_health       resposta de /api/health para tags ruins (padrão "500")
   containers       "ok" (padrão), "403" ou "missing" (lista sem o serviço)
   starting_polls   consultas em "health: starting" depois de o contêiner subir
-  not_recreated    o deploy não recria o contêiner
+  not_recreated    o deploy não recria o contêiner (mesmo containerId e uptime)
+  empty_polls      consultas de contêineres com lista vazia logo depois de recriar
+  crash_seq        para tags ruins, sequência (em ciclo) de leituras do contêiner:
+                   "restarting", "starting" (Up 1 second, health: starting) ou
+                   "up:<segundos>" (mesmo containerId, health: starting)
+  mutate_after_update  quantas gravações são seguidas de uma edição no painel
+  appear_delay     segundos entre o compose.deploy e o registro do deployment
+                   (fila do worker do Dokploy); o compose fica em "running" na fila
+                   só se queued_running for true
   faults           [{method, path, nth: [1, 2] ou "all", action}] com action:
                    "drop", "502" (sem aplicar) ou "apply_then_drop", "apply_then_502"
 GET /_state devolve o estado para os testes.
@@ -42,6 +50,8 @@ state = {
     "env": scenario["env"],
     "deployed_tag": env_tag(scenario["env"]),
     "container_started": time.time() - 7200,
+    "container_gen": 1,
+    "since_recreate": 0,
     "container_polls": 0,
     "deployments": [],
     "deploy_calls": 0,
@@ -117,16 +127,46 @@ class Handler(BaseHTTPRequestHandler):
               "status": "Up 3 hours (healthy)"}
         if mode == "missing":
             return self.send(200, [db])
+        state["since_recreate"] += 1
+        if state["since_recreate"] <= scenario.get("empty_polls", 0):
+            return self.send(200, [])
         up = time.time() - state["container_started"]
         state["container_polls"] += 1
         bad = state["deployed_tag"] in scenario.get("bad_tags", [])
+        cid = f"app{state['container_gen']}"
+        name = f"{APP}-documenso-1"
+        seq = scenario.get("crash_seq")
+        if bad and seq:
+            item = seq[(state["container_polls"] - 1) % len(seq)]
+            if item == "restarting":
+                app = {"containerId": cid, "name": name, "state": "restarting",
+                       "status": "Restarting (1) 2 seconds ago"}
+            elif item == "starting":
+                app = {"containerId": cid, "name": name, "state": "running",
+                       "status": "Up 1 second (health: starting)"}
+            else:
+                app = {"containerId": cid, "name": name, "state": "running",
+                       "status": f"Up {item.split(':')[1]} seconds (health: starting)"}
+            return self.send(200, [db, app])
         if state["container_polls"] <= scenario.get("starting_polls", 0):
             health = "health: starting"
         else:
             health = "unhealthy" if bad else "healthy"
-        app = {"containerId": "app1", "name": f"{APP}-documenso-1", "state": "running",
+        app = {"containerId": cid, "name": name, "state": "running",
                "status": f"Up {uptime(up)} ({health})"}
         return self.send(200, [db, app])
+
+    def compose_status(self):
+        for d in state["deployments"]:
+            if d["status"] == "running" and (d["visible"] or scenario.get("queued_running")):
+                return "running"
+        return "done"
+
+    def refresh_visibility(self):
+        delay = scenario.get("appear_delay", 0)
+        for d in state["deployments"]:
+            if not d["visible"] and time.time() - d["posted"] >= delay:
+                d["visible"] = True
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -158,18 +198,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.containers()
             if q.get("composeId") != [scenario["compose_id"]]:
                 return self.send(404, {"message": "not found"})
+            self.refresh_visibility()
             if url.path == "/api/compose.one":
                 return self.send(200, {
                     "composeId": scenario["compose_id"],
                     "name": "assinaturas",
                     "appName": scenario.get("response_app_name", APP),
-                    "composeStatus": "done",
+                    "composeStatus": self.compose_status(),
                     "env": state["env"],
                     "composeFile": "services: {}",
                 })
             if url.path == "/api/deployment.allByCompose":
                 for d in state["deployments"]:
-                    if d["status"] != "running" or d["final"] == "hang":
+                    if d["status"] != "running" or d["final"] == "hang" or not d["visible"]:
                         continue
                     n = state["polls"].get(d["deploymentId"], 0) + 1
                     state["polls"][d["deploymentId"]] = n
@@ -179,10 +220,12 @@ class Handler(BaseHTTPRequestHandler):
                             if not scenario.get("not_recreated"):
                                 state["container_started"] = time.time()
                                 state["container_polls"] = 0
+                                state["container_gen"] += 1
+                                state["since_recreate"] = 0
                             state["deployed_tag"] = d["tag"]
                 visible = [
                     {k: d[k] for k in ("deploymentId", "status", "createdAt", "title")}
-                    for d in state["deployments"]
+                    for d in state["deployments"] if d["visible"]
                 ]
                 return self.send(200, sorted(visible, key=lambda d: d["createdAt"], reverse=True))
             return self.send(404, {"message": "no route"})
@@ -211,6 +254,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(400, {"message": "unexpected fields"})
                 state["env"] = body["env"]
                 state["updates"].append(env_tag(body["env"]))
+                if state.setdefault("mutations", 0) < scenario.get("mutate_after_update", 0):
+                    # Alguém edita o env no painel logo depois da gravação.
+                    state["mutations"] += 1
+                    state["env"] = state["env"].rstrip("\n") + "\nEDITED_IN_PANEL=1\n"
                 result = {"composeId": scenario["compose_id"]}
             elif url.path == "/api/compose.deploy":
                 if set(body) != {"composeId"}:
@@ -226,6 +273,8 @@ class Handler(BaseHTTPRequestHandler):
                     "title": "Manual deployment",
                     "final": final,
                     "tag": env_tag(state["env"]),
+                    "posted": time.time(),
+                    "visible": scenario.get("appear_delay", 0) == 0,
                 })
                 result = True
             else:

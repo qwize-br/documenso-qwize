@@ -20,12 +20,14 @@
 #   AUTO_ROLLBACK (auto)   auto: volta sozinho só se o diff entre as tags não mexer em
 #                          MIGRATIONS_PATH (packages/prisma/migrations; exige git); true; false
 #   API_RETRIES (8) API_RETRY_DELAY (3) API_CONNECT_TIMEOUT (10) API_MAX_TIME (30)
-#   DEPLOY_ATTEMPTS (3) DEPLOY_RETRY_WAIT (30) DEPLOY_TIMEOUT (900) DEPLOY_APPEAR_TIMEOUT (90)
+#   DEPLOY_ATTEMPTS (3) DEPLOY_RETRY_WAIT (30) DEPLOY_TIMEOUT (900) DEPLOY_APPEAR_TIMEOUT (300)
 #   POLL_INTERVAL (10)
 #   HEALTH_TIMEOUT (600) HEALTH_INTERVAL (10) HEALTH_GRACE (120)
-#   HEALTH_CONTAINER_OK (3) HEALTH_CONTAINER_FAIL (3) HEALTH_HTTP_CONFIRM (2)
+#   HEALTH_CONTAINER_OK (3) HEALTH_CONTAINER_FAIL (3) HEALTH_CONTAINER_MISSING (6) HEALTH_HTTP_CONFIRM (2)
 #   HEALTH_OK_CHECKS (5) HEALTH_FAIL_CHECKS (6)
 #   HEALTH_PROBE_TRIES (4) HEALTH_PROBE_DELAY (2) HEALTH_CONNECT_TIMEOUT (5) HEALTH_MAX_TIME (15)
+#   JOB_BUDGET (0 = sem limite)  segundos que o script pode usar; passado o prazo, para de
+#                                esperar e termina com result=unknown/timeout e a tag relida
 #
 # Saída: 0 sucesso; 1 falhou (ver mensagem e result no GITHUB_OUTPUT); 2 uso ou configuração inválidos.
 
@@ -45,13 +47,14 @@ API_MAX_TIME="${API_MAX_TIME:-30}"
 DEPLOY_ATTEMPTS="${DEPLOY_ATTEMPTS:-3}"
 DEPLOY_RETRY_WAIT="${DEPLOY_RETRY_WAIT:-30}"
 DEPLOY_TIMEOUT="${DEPLOY_TIMEOUT:-900}"
-DEPLOY_APPEAR_TIMEOUT="${DEPLOY_APPEAR_TIMEOUT:-90}"
+DEPLOY_APPEAR_TIMEOUT="${DEPLOY_APPEAR_TIMEOUT:-300}"
 POLL_INTERVAL="${POLL_INTERVAL:-10}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-600}"
 HEALTH_INTERVAL="${HEALTH_INTERVAL:-10}"
 HEALTH_GRACE="${HEALTH_GRACE:-120}"
 HEALTH_CONTAINER_OK="${HEALTH_CONTAINER_OK:-3}"
 HEALTH_CONTAINER_FAIL="${HEALTH_CONTAINER_FAIL:-3}"
+HEALTH_CONTAINER_MISSING="${HEALTH_CONTAINER_MISSING:-6}"
 HEALTH_HTTP_CONFIRM="${HEALTH_HTTP_CONFIRM:-2}"
 HEALTH_OK_CHECKS="${HEALTH_OK_CHECKS:-5}"
 HEALTH_FAIL_CHECKS="${HEALTH_FAIL_CHECKS:-6}"
@@ -59,6 +62,7 @@ HEALTH_PROBE_TRIES="${HEALTH_PROBE_TRIES:-4}"
 HEALTH_PROBE_DELAY="${HEALTH_PROBE_DELAY:-2}"
 HEALTH_CONNECT_TIMEOUT="${HEALTH_CONNECT_TIMEOUT:-5}"
 HEALTH_MAX_TIME="${HEALTH_MAX_TIME:-15}"
+JOB_BUDGET="${JOB_BUDGET:-0}"
 
 TAG_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
 IMAGE_TAG_LINE_RE='^[[:space:]]*(export[[:space:]]+)?IMAGE_TAG[[:space:]]*='
@@ -71,6 +75,15 @@ API_ATTEMPTS=0
 HEALTH_WHY=""
 C_OBS=none
 C_DESC=""
+C_ID=""           # containerId da última observação
+C_UP=-1           # uptime (s) da última observação
+PRE_CONTAINER_ID="" # containerId do app antes do deploy
+ATT_ERROR=0       # tentativas de deploy que terminaram em error
+ATT_NOCREATE=0    # tentativas em que nenhum deployment foi criado
+ATT_NOLIST=0      # tentativas em que não deu para listar os deployments
+DEADLINE=0
+[[ "$JOB_BUDGET" =~ ^[0-9]+$ ]] || JOB_BUDGET=0
+((JOB_BUDGET > 0)) && DEADLINE=$(($(date +%s) + JOB_BUDGET))
 READ_TAG=""       # IMAGE_TAG da última leitura bem-sucedida do compose
 DEPLOY_START=0    # início do último deploy (epoch), para saber se o contêiner é novo
 ROLLBACK_OK=true
@@ -89,6 +102,9 @@ summary() { [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && printf '%s\n' "$*" >>"$GITHUB
 output() { [[ -n "${GITHUB_OUTPUT:-}" ]] && printf '%s=%s\n' "$1" "$2" >>"$GITHUB_OUTPUT"; return 0; }
 now() { date +%s; }
 uri() { jq -rn --arg v "$1" '$v|@uri'; }
+# Limita um prazo ao prazo total do job (JOB_BUDGET).
+cap() { if ((DEADLINE > 0 && $1 > DEADLINE)); then echo "$DEADLINE"; else echo "$1"; fi; }
+budget_over() { ((DEADLINE > 0 && $(now) >= DEADLINE)); }
 
 # Encerra com result no GITHUB_OUTPUT, linha no resumo e anotação de erro.
 finish() {
@@ -235,7 +251,8 @@ env_without_tag() {
 
 # Troca só a linha IMAGE_TAG e decide pelo estado relido, não pela resposta do POST.
 # Retorno: 0 tag aplicada e conferida; 1 não aplicada (READ_TAG = relida);
-#          2 compose recusado na validação; 3 estado desconhecido (releitura falhou).
+#          2 compose recusado antes de gravar; 3 estado desconhecido (releitura falhou);
+#          4 gravado, mas a releitura não validou ou o resto do env mudou (READ_TAG = relida).
 set_tag() {
   local tag="$1"
   compose_one || return 3
@@ -260,14 +277,14 @@ set_tag() {
     err "Não consegui reler o compose depois de pedir IMAGE_TAG=$tag; o estado real é desconhecido."
     return 3
   fi
-  validate_compose || return 2
+  validate_compose || return 4
   if [[ "$READ_TAG" != "$tag" ]]; then
     err "A troca não foi aplicada: IMAGE_TAG relida é ${READ_TAG:-(ilegível)}."
     return 1
   fi
   if ! env_without_tag "$WORKDIR/compose.json" | cmp -s - "$WORKDIR/rest-before"; then
     err "O resto do env mudou durante a troca de IMAGE_TAG (alguém editou no painel?). IMAGE_TAG relida: $READ_TAG."
-    return 2
+    return 4
   fi
   log "IMAGE_TAG relida: $tag."
 }
@@ -291,30 +308,43 @@ newest_unknown_deployment() { # $1 = JSON com os ids conhecidos
 # Retorno: 0 done; 1 error/cancelado; 3 prazo com deployment em andamento;
 #          4 não consegui listar os deployments antes; 5 nenhum deployment foi criado.
 deploy_once() {
-  local known status deadline id=""
+  local known status deadline id="" lost=0 extended=0
   deployments || return 4
   known="$(jq -c '[.[].deploymentId]' "$WORKDIR/deployments.json")"
   jq -n --arg id "$DOKPLOY_COMPOSE_ID" '{composeId: $id}' >"$WORKDIR/deploy.json"
   # compose.deploy não é idempotente: uma chamada só; se a resposta se perder,
-  # procura o deployment antes de pensar em repetir.
+  # procura o deployment antes de pensar em repetir. O Dokploy só cria o registro
+  # quando o worker (compartilhado com os outros projetos) pega o job, então a
+  # espera é longa e, se o compose estiver em "running", ela se estende.
   if api 1 POST compose.deploy "$WORKDIR/deploy.json"; then
     log "compose.deploy aceito; aguardando o Dokploy."
-    deadline=$(($(now) + DEPLOY_TIMEOUT))
+    deadline="$(cap $(($(now) + DEPLOY_TIMEOUT)))"
   elif [[ "$HTTP_CODE" == 4* ]] && ! transient "$HTTP_CODE"; then
     return 5
   else
-    log "compose.deploy sem confirmação (HTTP $HTTP_CODE); conferindo se o Dokploy criou o deployment."
-    deadline=$(($(now) + DEPLOY_APPEAR_TIMEOUT))
+    lost=1
+    log "compose.deploy sem confirmação (HTTP $HTTP_CODE); esperando até ${DEPLOY_APPEAR_TIMEOUT}s o Dokploy criar o deployment antes de pensar em repetir."
+    deadline="$(cap $(($(now) + DEPLOY_APPEAR_TIMEOUT)))"
   fi
 
-  while (($(now) < deadline)); do
+  while true; do
+    if (($(now) >= deadline)); then
+      if [[ -z "$id" ]] && ((lost && !extended)) && ! budget_over && compose_one &&
+        [[ "$(jq -r '.composeStatus // ""' "$WORKDIR/compose.json")" == running ]]; then
+        log "O compose está em running no Dokploy: um deploy está em andamento; continuo esperando."
+        extended=1
+        deadline="$(cap $(($(now) + DEPLOY_TIMEOUT)))"
+        continue
+      fi
+      break
+    fi
     sleep "$POLL_INTERVAL"
     deployments || continue
     if [[ -z "$id" ]]; then
       id="$(newest_unknown_deployment "$known")"
       [[ -n "$id" ]] || continue
       log "Deployment $id criado."
-      deadline=$(($(now) + DEPLOY_TIMEOUT))
+      deadline="$(cap $(($(now) + DEPLOY_TIMEOUT)))"
     fi
     status="$(jq -r --arg id "$id" '.[] | select(.deploymentId == $id) | .status // ""' "$WORKDIR/deployments.json")"
     case "$status" in
@@ -327,7 +357,7 @@ deploy_once() {
     log "Nenhum deployment novo apareceu no Dokploy."
     return 5
   fi
-  err "Prazo de ${DEPLOY_TIMEOUT}s esgotado esperando o deployment $id."
+  err "Prazo esgotado esperando o deployment $id (ainda em andamento no Dokploy)."
   return 3
 }
 
@@ -336,21 +366,46 @@ deploy_once() {
 deploy_with_retries() {
   local attempt rc=0
   DEPLOY_START="$(now)"
+  ATT_ERROR=0
+  ATT_NOCREATE=0
+  ATT_NOLIST=0
+  # containerId do app antes do deploy: prova de recriação na checagem de saúde.
+  PRE_CONTAINER_ID=""
+  if fetch_app_container; then
+    PRE_CONTAINER_ID="$(jq -r '.containerId // ""' "$WORKDIR/container.json")"
+  fi
   for ((attempt = 1; attempt <= DEPLOY_ATTEMPTS; attempt++)); do
+    if budget_over; then
+      err "Prazo total do job esgotado antes da tentativa $attempt de deploy."
+      return 6
+    fi
     log "Deploy: tentativa $attempt de $DEPLOY_ATTEMPTS."
     rc=0
     deploy_once || rc=$?
     case "$rc" in
       0 | 3) return "$rc" ;;
-      *)
-        if ((attempt < DEPLOY_ATTEMPTS)); then
-          log "Tentativa sem sucesso (código $rc); nova tentativa em ${DEPLOY_RETRY_WAIT}s."
-          sleep "$DEPLOY_RETRY_WAIT"
-        fi
-        ;;
+      1) ATT_ERROR=$((ATT_ERROR + 1)) ;;
+      4) ATT_NOLIST=$((ATT_NOLIST + 1)) ;;
+      *) ATT_NOCREATE=$((ATT_NOCREATE + 1)) ;;
     esac
+    if ((attempt < DEPLOY_ATTEMPTS)); then
+      log "Tentativa sem sucesso (código $rc); nova tentativa em ${DEPLOY_RETRY_WAIT}s."
+      sleep "$DEPLOY_RETRY_WAIT"
+    fi
   done
   return "$rc"
+}
+
+# Resumo das tentativas que não deram certo, para a mensagem final.
+attempts_summary() {
+  local tag="$1"
+  if ((ATT_ERROR > 0 && ATT_NOCREATE + ATT_NOLIST == 0)); then
+    echo "Deploy de $tag terminou em error nas $ATT_ERROR tentativas (provável falha no docker pull)."
+  elif ((ATT_ERROR == 0 && ATT_NOLIST == 0)); then
+    echo "Nenhum deploy de $tag foi criado no Dokploy em $ATT_NOCREATE tentativas."
+  else
+    echo "Deploy de $tag não concluiu: $ATT_ERROR tentativas em error, $ATT_NOCREATE sem deployment criado e $ATT_NOLIST sem conseguir listar os deployments."
+  fi
 }
 
 # "Up 15 minutes (healthy)" -> segundos (limite inferior); -1 se não der para ler.
@@ -377,19 +432,18 @@ uptime_secs() {
 
 # Estado do contêiner do app pelo Dokploy. Define C_OBS e C_DESC.
 # C_OBS: ok | bad | pending | none (sem resposta) | off (sem acesso ou sem contêiner do serviço)
-container_observation() {
-  local expect_fresh="$1" i state status up elapsed
-  C_OBS=none
-  C_DESC="sem resposta do Dokploy"
+# Lê a lista de contêineres do compose e separa o do app em container.json.
+# Retorno: 0 achou; 1 lista sem o serviço; 2 sem resposta; 3 sem acesso ou rota inexistente.
+fetch_app_container() {
+  local i
   for ((i = 1; i <= 2; i++)); do
     http_once GET "docker.getContainersByAppNameMatch?appName=$(uri "$DOKPLOY_COMPOSE_APPNAME")&appType=docker-compose"
     transient "$HTTP_CODE" || break
   done
   case "$HTTP_CODE" in
     2*) ;;
-    401 | 403) C_OBS=off; C_DESC="a chave não tem acesso à lista de contêineres (HTTP $HTTP_CODE)"; return ;;
-    000 | 408 | 429 | 5*) return ;;
-    *) C_OBS=off; C_DESC="lista de contêineres indisponível (HTTP $HTTP_CODE)"; return ;;
+    000 | 408 | 429 | 5*) return 2 ;;
+    *) return 3 ;;
   esac
   jq --arg svc "$DOKPLOY_APP_SERVICE" '
     if type == "array" then . else [] end
@@ -397,13 +451,29 @@ container_observation() {
                     | ($n | test("[-_]" + $svc + "[-_][0-9]+$")))]
     | sort_by(if .state == "running" then 0 else 1 end) | first // empty' \
     "$WORKDIR/resp.json" >"$WORKDIR/container.json" 2>/dev/null || true
-  if [[ ! -s "$WORKDIR/container.json" ]]; then
-    C_OBS=off
-    C_DESC="nenhum contêiner do serviço $DOKPLOY_APP_SERVICE na lista do Dokploy"
-    return
-  fi
+  [[ -s "$WORKDIR/container.json" ]] || return 1
+}
+
+# Estado do contêiner do app pelo Dokploy. Define C_OBS, C_DESC, C_ID e C_UP.
+# C_OBS: ok | bad | pending | missing (lista sem o serviço) | none (sem resposta)
+#        | off (sem acesso à lista)
+container_observation() {
+  local expect_fresh="$1" rc=0 state status elapsed
+  C_OBS=none
+  C_DESC="sem resposta do Dokploy"
+  C_ID=""
+  C_UP=-1
+  fetch_app_container || rc=$?
+  case "$rc" in
+    0) ;;
+    1) C_OBS=missing; C_DESC="nenhum contêiner do serviço $DOKPLOY_APP_SERVICE na lista do Dokploy"; return ;;
+    2) return ;;
+    *) C_OBS=off; C_DESC="a chave não tem acesso à lista de contêineres (HTTP $HTTP_CODE)"; return ;;
+  esac
   state="$(jq -r '.state // ""' "$WORKDIR/container.json")"
   status="$(jq -r '.status // ""' "$WORKDIR/container.json")"
+  C_ID="$(jq -r '.containerId // ""' "$WORKDIR/container.json")"
+  C_UP="$(uptime_secs "$status")"
   C_DESC="${state:-?}, ${status:-?}"
   case "$state" in
     running) ;;
@@ -411,12 +481,20 @@ container_observation() {
     *) C_OBS=pending; return ;;
   esac
   if [[ "$expect_fresh" == true ]]; then
-    up="$(uptime_secs "$status")"
-    elapsed=$(($(now) - DEPLOY_START))
-    if ((up > elapsed + 60)); then
-      C_OBS=pending
-      C_DESC="$C_DESC; anterior ao deploy (não foi recriado)"
-      return
+    # Prova direta: o containerId mudou. Sem o id de antes, estima pelo "Up N".
+    if [[ -n "$PRE_CONTAINER_ID" ]]; then
+      if [[ "$C_ID" == "$PRE_CONTAINER_ID" ]]; then
+        C_OBS=pending
+        C_DESC="$C_DESC; mesmo contêiner de antes do deploy (não foi recriado)"
+        return
+      fi
+    else
+      elapsed=$(($(now) - DEPLOY_START))
+      if ((C_UP > elapsed + 60)); then
+        C_OBS=pending
+        C_DESC="$C_DESC; anterior ao deploy (não foi recriado)"
+        return
+      fi
     fi
   fi
   case "$status" in
@@ -447,18 +525,36 @@ probe_http() {
 # Retorno: 0 saudável; 1 falha comprovada; 2 não deu para confirmar.
 health_verdict() {
   local expect_fresh="$1" start deadline elapsed code round=0
-  local c_on=1 c_ok=0 c_bad=0 h_ok=0 h_bad=0 h_none=0 count_bad
+  local c_on=1 c_ok=0 c_bad=0 c_missing=0 h_ok=0 h_bad=0 h_none=0 count_bad
+  local prev_id="" prev_up=-1
   start="$(now)"
-  deadline=$((start + HEALTH_TIMEOUT))
+  deadline="$(cap $((start + HEALTH_TIMEOUT)))"
   log "Checando saúde por até ${HEALTH_TIMEOUT}s (contêiner pelo Dokploy e /api/health)."
   while (($(now) < deadline)); do
     round=$((round + 1))
     if ((c_on)); then
       container_observation "$expect_fresh"
+      # Mesmo contêiner com uptime menor que na leitura anterior: reiniciou no meio.
+      if [[ -n "$C_ID" && "$C_ID" == "$prev_id" ]] && ((C_UP >= 0 && prev_up >= 0 && C_UP < prev_up)) &&
+        [[ "$C_OBS" == ok || "$C_OBS" == pending ]]; then
+        C_OBS=bad
+        C_DESC="$C_DESC; reiniciou desde a última checagem"
+      fi
+      if [[ -n "$C_ID" ]]; then prev_id="$C_ID"; prev_up="$C_UP"; fi
+      [[ "$C_OBS" == missing ]] || c_missing=0
       case "$C_OBS" in
         ok) c_ok=$((c_ok + 1)); c_bad=0 ;;
         bad) c_bad=$((c_bad + 1)); c_ok=0 ;;
-        pending) c_ok=0; c_bad=0 ;;
+        # Subindo de novo depois de uma leitura ruim (reinício em laço) não zera c_bad.
+        pending) c_ok=0 ;;
+        missing)
+          c_ok=0
+          c_missing=$((c_missing + 1))
+          if ((c_missing >= HEALTH_CONTAINER_MISSING)); then
+            c_on=0
+            log "Contêiner: $C_DESC em $c_missing checagens seguidas; sigo só com a URL pública."
+          fi
+          ;;
         off) c_on=0; log "Contêiner: $C_DESC; sigo só com a URL pública." ;;
         *) ;;
       esac
@@ -501,7 +597,8 @@ health_verdict() {
     fi
     sleep "$HEALTH_INTERVAL"
   done
-  HEALTH_WHY="sem confirmação em ${HEALTH_TIMEOUT}s (contêiner: ${C_DESC:-sem dado}; $h_none checagens HTTP sem resposta)"
+  budget_over && HEALTH_WHY="prazo total do job esgotado; " || HEALTH_WHY=""
+  HEALTH_WHY="${HEALTH_WHY}sem confirmação em ${HEALTH_TIMEOUT}s (contêiner: ${C_DESC:-sem dado}; $h_none checagens HTTP sem resposta)"
   return 2
 }
 
@@ -556,7 +653,8 @@ rollback() {
   fi
   deploy_with_retries || rc=$?
   if ((rc != 0)); then
-    finish 1 rollback-failed "$reason O deploy da volta para $prev não concluiu (código $rc). IMAGE_TAG relida: $prev. Intervenção manual no painel do Dokploy."
+    compose_one >/dev/null 2>&1 || READ_TAG=""
+    finish 1 rollback-failed "$reason O deploy da volta para $prev não concluiu ($(attempts_summary "$prev" | sed 's/\.$//')$( ((rc == 3)) && printf '; prazo esgotado com deployment em andamento')$( ((rc == 6)) && printf '; prazo total do job esgotado')). IMAGE_TAG relida: ${READ_TAG:-desconhecida}. Intervenção manual no painel do Dokploy."
   fi
   health_verdict "$fresh" || rc=$?
   case "$rc" in
@@ -630,7 +728,19 @@ cmd_deploy() {
   case "$rc" in
     0) ;;
     1) finish 1 failed "IMAGE_TAG não foi trocada (relida: ${READ_TAG:-desconhecida}); nada foi implantado." ;;
-    2) finish 2 invalid-config "Troca de IMAGE_TAG abortada (relida: ${READ_TAG:-desconhecida}); nada foi implantado. Confira o env no painel." ;;
+    2) finish 2 invalid-config "Compose recusado antes da troca; nada foi alterado (IMAGE_TAG relida: ${READ_TAG:-desconhecida})." ;;
+    4)
+      # A gravação entrou, mas o compose relido não validou ou mudou por fora: volta a
+      # linha IMAGE_TAG para a anterior (sem deploy) para um Redeploy manual não subir
+      # uma versão que ninguém conferiu.
+      log "Troca abortada depois da gravação (IMAGE_TAG relida: ${READ_TAG:-desconhecida}); restaurando IMAGE_TAG=$prev sem deploy."
+      rc=0
+      set_tag "$prev" || rc=$?
+      if ((rc == 0)); then
+        finish 2 invalid-config "Troca de IMAGE_TAG abortada depois da gravação (o env mudou por fora ou o compose relido não validou). IMAGE_TAG restaurada; relida: $READ_TAG. Nada foi implantado. Confira o env no painel."
+      fi
+      finish 2 invalid-config "Troca de IMAGE_TAG abortada depois da gravação e não consegui restaurar a anterior. IMAGE_TAG relida: ${READ_TAG:-desconhecida}. Restaure IMAGE_TAG=$prev no painel antes de qualquer Redeploy."
+      ;;
     *) finish 1 unknown "Pedi IMAGE_TAG=$tag mas não consegui reler o compose; nada foi implantado. Confira IMAGE_TAG no painel (anterior: $prev)." ;;
   esac
 
@@ -646,16 +756,14 @@ cmd_deploy() {
       [[ "$prev" == "$tag" ]] && finish 1 unhealthy "Saúde falhou depois do deploy de $tag ($HEALTH_WHY), e não há tag anterior diferente para voltar."
       rollback "$prev" "Saúde falhou depois do deploy de $tag: $HEALTH_WHY."
       ;;
-    3)
+    3 | 6)
       compose_one >/dev/null 2>&1 || READ_TAG=""
+      ((rc == 6)) && finish 1 unknown "Prazo total do job esgotado antes de concluir o deploy de $tag. IMAGE_TAG relida: ${READ_TAG:-desconhecida} (anterior: $prev). Confira o painel; para voltar, rode o workflow com a tag $prev."
       finish 1 timeout "O deploy de $tag não terminou no prazo. IMAGE_TAG relida: ${READ_TAG:-desconhecida} (anterior: $prev). Acompanhe no painel; para voltar, rode o workflow com a tag $prev."
       ;;
   esac
 
-  case "$rc" in
-    1) why="Deploy de $tag terminou em error nas $DEPLOY_ATTEMPTS tentativas (provável falha no docker pull)." ;;
-    *) why="Nenhum deploy de $tag foi criado no Dokploy (código $rc)." ;;
-  esac
+  why="$(attempts_summary "$tag")"
   if [[ "$prev" != "$tag" ]]; then
     log "$why Restaurando IMAGE_TAG=$prev."
     rc=0

@@ -106,6 +106,7 @@ no_secrets() { # nenhum segredo fora das linhas ::add-mask::
     if grep -v '^::add-mask::' "$TMP/summary" "$TMP/output" 2>/dev/null | grep -qF -- "$s"; then printf '    vazou no summary/output\n'; return 1; fi
   done
 }
+env_has() { st .env | grep -q "$1"; }
 not_masked() { ! grep -qxF "::add-mask::$1" <<<"$OUT"; }
 rest_unchanged() { # env igual ao original, exceto IMAGE_TAG
   [[ "$(st .env | grep -v '^IMAGE_TAG=')" == "$(printf '%s' "$BASE_ENV" | grep -v '^IMAGE_TAG=')" ]]
@@ -338,7 +339,7 @@ run_script deploy sha-new0024; show
 check "rc 0" test "$RC" = 0
 check "um POST de deploy" test "$(posts compose.deploy)" = 1
 check "um deploy" test "$(st .deploy_calls)" = 1
-check "explica" out_has "conferindo se o Dokploy criou o deployment"
+check "explica" out_has "esperando até"
 check "sem ERRO quando reconciliou" out_lacks "ERRO:"
 stop_server
 
@@ -374,6 +375,83 @@ start_server '{"faults": [{"method": "GET", "path": "/api/compose.one", "nth": [
 run_script deploy sha-new0028; show
 check "rc 0" test "$RC" = 0
 check "result=ok" result_is ok
+stop_server
+
+t "37. N4: resposta do compose.deploy perdida e fila lenta do Dokploy: não duplica"
+start_server '{"appear_delay": 3, "faults": [{"method": "POST", "path": "/api/compose.deploy", "nth": [1], "action": "apply_then_drop"}]}'
+X=(DEPLOY_APPEAR_TIMEOUT=6); run_script deploy sha-new0037; show
+check "rc 0" test "$RC" = 0
+check "um POST de deploy" test "$(posts compose.deploy)" = 1
+check "um deploy" test "$(st .deploy_calls)" = 1
+stop_server
+
+t "38. N4: fila mais lenta que a espera, mas o compose em running estende a espera"
+start_server '{"appear_delay": 4, "queued_running": true, "faults": [{"method": "POST", "path": "/api/compose.deploy", "nth": [1], "action": "apply_then_drop"}]}'
+X=(DEPLOY_APPEAR_TIMEOUT=1 DEPLOY_TIMEOUT=10); run_script deploy sha-new0038; show
+check "rc 0" test "$RC" = 0
+check "um POST de deploy" test "$(posts compose.deploy)" = 1
+check "explica" out_has "continuo esperando"
+stop_server
+
+t "39. N6: mensagem conta as tentativas pelo que aconteceu"
+start_server '{"deploy_results": ["error"], "faults": [{"method": "POST", "path": "/api/compose.deploy", "nth": [2, 3], "action": "drop"}]}'
+run_script deploy sha-new0039; show
+check "rc 1" test "$RC" = 1
+check "mensagem precisa" out_has "1 tentativas em error, 2 sem deployment criado e 0 sem conseguir listar"
+check "IMAGE_TAG restaurado" test "$(tag_now)" = sha-0ld0001
+stop_server
+
+t "40. N7: env editado no painel logo depois da gravação: restaura a anterior"
+start_server '{"mutate_after_update": 1}'
+run_script deploy sha-new0040; show
+check "rc 2" test "$RC" = 2
+check "nenhum deploy" test "$(posts compose.deploy)" = 0
+check "IMAGE_TAG restaurado" test "$(tag_now)" = sha-0ld0001
+check "edição do painel preservada" env_has '^EDITED_IN_PANEL=1$'
+check "mensagem" out_has "IMAGE_TAG restaurada; relida: sha-0ld0001"
+stop_server
+
+t "41. N1: lista de contêineres vazia logo depois do deploy não desliga o sinal"
+start_server '{"empty_polls": 2}'
+run_script deploy sha-new0041; show
+check "rc 0" test "$RC" = 0
+check "viu a lista vazia" out_has "nenhum contêiner do serviço documenso"
+check "não desligou o contêiner" out_lacks "sigo só com a URL pública"
+check "confirmou pelo contêiner" out_has "Saúde OK: contêiner saudável"
+stop_server
+
+t "42. N2: reinício em laço (restarting e subindo de novo) é falha comprovada"
+start_server '{"bad_tags": ["sha-bad0042"], "crash_seq": ["restarting", "starting"], "bad_health": "502"}'
+run_script deploy sha-bad0042; show
+check "rc 1" test "$RC" = 1
+check "result=rolled-back" result_is rolled-back
+check "anterior no ar" test "$(st .deployed_tag)" = sha-0ld0001
+stop_server
+
+t "43. N2: reinício no mesmo contêiner (uptime volta) é falha comprovada"
+start_server '{"bad_tags": ["sha-bad0043"], "crash_seq": ["up:40", "up:2"], "bad_health": "drop"}'
+run_script deploy sha-bad0043; show
+check "rc 1" test "$RC" = 1
+check "result=rolled-back" result_is rolled-back
+check "explica" out_has "reiniciou desde a última checagem"
+stop_server
+
+t "44. N10: prazo total do job limita as esperas"
+start_server '{"hang": true}'
+SECONDS=0
+X=(JOB_BUDGET=2 DEPLOY_TIMEOUT=60); run_script deploy sha-new0044; show
+check "terminou cedo" test "$SECONDS" -lt 15
+check "rc 1" test "$RC" = 1
+check "result=timeout" result_is timeout
+stop_server
+
+t "45. T5: linha com export é mascarada"
+start_server '{}' "$BASE_ENV"$'export NEXT_PRIVATE_EXTRA_TOKEN=tok-FAKE-export-333\n'
+X=(GITHUB_ACTIONS=true); run_script status; show
+check "rc 0" test "$RC" = 0
+check "mascara valor com export" grep -qxF "::add-mask::tok-FAKE-export-333" <<<"$OUT"
+SECRETS+=("tok-FAKE-export-333")
+check "sem segredos" no_secrets
 stop_server
 
 # ---------------------------------------------------------------- T3: env inesperado
