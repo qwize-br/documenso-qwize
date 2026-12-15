@@ -1,0 +1,129 @@
+name: QWize deploy
+
+# Produção (assinaturas.qwize.io) no Dokploy. Roda sozinho quando o "QWize image"
+# termina com sucesso num push para qwize/main, e à mão para refazer, voltar uma
+# versão ou só ler o estado (ensaio). Ver README-QWIZE.md, seção "Deploy automático".
+
+on:
+  workflow_run:
+    workflows: ['QWize image']
+    types: [completed]
+    branches: ['qwize/main']
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'ensaio só lê o estado do compose; deploy troca IMAGE_TAG e implanta'
+        type: choice
+        options: [ensaio, deploy]
+        default: ensaio
+      tag:
+        description: 'Tag da imagem (ex.: sha-1a2b3c4). Vazio = sha-<7> do commit da ref escolhida'
+        type: string
+        required: false
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: Deploy de produção
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    environment:
+      name: production
+      url: https://assinaturas.qwize.io
+    # Fila única: um deploy por vez, sem cancelar o que está rodando. Se chegarem
+    # vários, o GitHub mantém só o mais novo na espera. O ensaio fica fora da fila
+    # para não tomar o lugar de um deploy pendente.
+    concurrency:
+      group: ${{ (github.event_name == 'workflow_dispatch' && inputs.modo == 'ensaio') && format('qwize-deploy-ensaio-{0}', github.run_id) || 'qwize-deploy-production' }}
+      cancel-in-progress: false
+    env:
+      IMAGE_NAME: ghcr.io/qwize-br/documenso-qwize
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Escolher a tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_MODO: ${{ inputs.modo }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          skip=false
+          if [[ "$EVENT" == workflow_run ]]; then
+            mode=deploy
+            tag="sha-${RUN_SHA:0:7}"
+            # Um build antigo refeito não pode passar na frente de um commit mais novo.
+            tip="$(gh api "repos/$REPO/commits/qwize/main" --jq .sha)"
+            if [[ "$tip" != "$RUN_SHA" ]]; then
+              echo "::notice::$RUN_SHA não é mais a ponta da qwize/main ($tip); o build do commit mais novo faz o deploy."
+              skip=true
+            fi
+          else
+            mode="$INPUT_MODO"
+            tag="${INPUT_TAG:-sha-${GITHUB_SHA:0:7}}"
+          fi
+          if [[ ! "$tag" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Tag inválida."
+            exit 1
+          fi
+          {
+            echo "tag=$tag"
+            echo "mode=$mode"
+            echo "skip=$skip"
+          } >>"$GITHUB_OUTPUT"
+          echo "Modo: $mode; tag: $tag"
+
+      - name: Log in to GHCR
+        if: steps.tag.outputs.skip == 'false'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Conferir se a imagem existe
+        if: steps.tag.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if ! docker manifest inspect "$IMAGE_NAME:$TAG" >/dev/null; then
+            echo "::error::A imagem $IMAGE_NAME:$TAG não existe no GHCR. Confira a tag (ex.: sha-1a2b3c4) ou espere o workflow QWize image."
+            exit 1
+          fi
+          echo "Imagem $IMAGE_NAME:$TAG encontrada."
+
+      - name: Ensaio (só leitura)
+        if: steps.tag.outputs.skip == 'false' && steps.tag.outputs.mode == 'ensaio'
+        env:
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_COMPOSE_ID: ${{ vars.DOKPLOY_COMPOSE_ID }}
+          HEALTH_URL: ${{ vars.QWIZE_HEALTH_URL || 'https://assinaturas.qwize.io/api/health' }}
+          TARGET_TAG: ${{ steps.tag.outputs.tag }}
+        run: deploy/scripts/dokploy-deploy.sh status
+
+      - name: Deploy
+        if: steps.tag.outputs.skip == 'false' && steps.tag.outputs.mode == 'deploy'
+        env:
+          DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+          DOKPLOY_COMPOSE_ID: ${{ vars.DOKPLOY_COMPOSE_ID }}
+          HEALTH_URL: ${{ vars.QWIZE_HEALTH_URL || 'https://assinaturas.qwize.io/api/health' }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: deploy/scripts/dokploy-deploy.sh deploy "$TAG"
