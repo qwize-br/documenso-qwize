@@ -60,7 +60,7 @@ jobs:
           .github/workflows/qwize-check.yml .github/workflows/qwize-deploy.yml .github/workflows/qwize-image.yml
 
       - name: shellcheck
-        run: shellcheck -x deploy/scripts/dokploy-deploy.sh deploy/scripts/choose-tag.sh deploy/scripts/tests/run.sh
+        run: shellcheck -x deploy/scripts/dokploy-deploy.sh deploy/scripts/choose-tag.sh deploy/scripts/tentativas.sh deploy/scripts/tests/run.sh
 
       - name: Testes contra o Dokploy falso e da escolha da tag
         run: bash deploy/scripts/tests/run.sh
